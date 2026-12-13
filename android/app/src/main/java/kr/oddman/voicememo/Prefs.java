@@ -3,6 +3,9 @@ package kr.oddman.voicememo;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -31,14 +34,107 @@ public class Prefs {
 
     public static String catsRaw(Context c) { return sp(c).getString("cats", DEFAULT_CATS); }
 
+    // ---------- 분류(카테고리) ----------
+
+    /** 분류 하나. role은 이름을 바꿔도 따라가는 쓰임새(송금 버튼, 쿠팡 검색 등) */
+    public static class Cat {
+        public String name, icon, hint, role;
+        public int color;
+
+        public Cat(String name, String icon, int color, String hint, String role) {
+            this.name = name; this.icon = icon; this.color = color; this.hint = hint == null ? "" : hint; this.role = role == null ? "" : role;
+        }
+
+        JSONObject json() throws Exception {
+            return new JSONObject().put("name", name).put("icon", icon).put("color", color).put("hint", hint).put("role", role);
+        }
+    }
+
+    public static final String[] ICONS = {"task", "send", "cart", "basket", "label", "place", "person", "event", "bell", "phone", "more"};
+    /** [글자색, 배경색] — 앞의 다섯 개는 기본 분류 색 */
+    public static final int[][] PALETTE = {
+            {0xFF6B5CE7, 0xFFF3F0FF}, {0xFF119E7A, 0xFFE8F7F1}, {0xFFF2633A, 0xFFFFF1EC}, {0xFFE0468A, 0xFFFFEEF5},
+            {0xFF6B7684, 0xFFF2F3F5}, {0xFF3182F6, 0xFFE8F3FF}, {0xFFD99A00, 0xFFFFF6E0}, {0xFF0098B3, 0xFFE3F6FA},
+            {0xFF8B5E3C, 0xFFF5EEE8}};
+
+    static Cat builtIn(String name) {
+        switch (name) {
+            case "할 일": return new Cat(name, "task", 0, "언제까지 해야 하는 일이나 일정", "todo");
+            case "송금": return new Cat(name, "send", 1, "누군가에게 돈을 보내거나 갚아야 하는 것", "money");
+            case "쿠팡": return new Cat(name, "cart", 2, "쿠팡에서 살 것", "coupang");
+            case "다이소": return new Cat(name, "basket", 3, "다이소에서 살 것", "");
+            case "기타": return new Cat(name, "more", 4, "어디에도 안 맞는 것", "other");
+        }
+        return null;
+    }
+
+    public static List<Cat> catDefs(Context c) {
+        List<Cat> out = new ArrayList<>();
+        String raw = sp(c).getString("catDefs", null);
+        if (raw != null) {
+            try {
+                JSONArray a = new JSONArray(raw);
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject o = a.getJSONObject(i);
+                    String n = o.optString("name", "").trim();
+                    if (n.isEmpty() || find(out, n) != null) continue;
+                    out.add(new Cat(n, o.optString("icon", "label"), o.optInt("color", 5), o.optString("hint", ""), o.optString("role", "")));
+                }
+            } catch (Exception ignored) { out.clear(); }
+        }
+        if (out.isEmpty()) {
+            // 예전 방식(쉼표 목록)에서 옮겨오기
+            int extra = 5;
+            for (String s : catsRaw(c).split(",")) {
+                String t = s.trim();
+                if (t.isEmpty() || find(out, t) != null) continue;
+                Cat b = builtIn(t);
+                out.add(b != null ? b : new Cat(t, "label", extra++ % PALETTE.length, "", ""));
+            }
+        }
+        Cat other = null;
+        for (Cat x : out) if ("other".equals(x.role)) other = x;
+        if (other == null) other = find(out, OTHER);
+        if (other == null) other = builtIn(OTHER);
+        else other.role = "other";
+        out.remove(other);
+        out.add(other); // '기타'는 항상 마지막
+        return out;
+    }
+
+    public static void saveCatDefs(Context c, List<Cat> cats) {
+        JSONArray a = new JSONArray();
+        try { for (Cat x : cats) a.put(x.json()); } catch (Exception ignored) { }
+        sp(c).edit().putString("catDefs", a.toString()).apply();
+    }
+
+    static Cat find(List<Cat> l, String name) {
+        for (Cat x : l) if (x.name.equals(name)) return x;
+        return null;
+    }
+
+    public static Cat cat(Context c, String name) { return name == null ? null : find(catDefs(c), name); }
+
+    /** 쓰임새(role)로 분류 이름 찾기. 없으면 null */
+    public static String nameOfRole(Context c, String role) {
+        for (Cat x : catDefs(c)) if (role.equals(x.role)) return x.name;
+        return null;
+    }
+
+    public static boolean isRole(Context c, String name, String role) {
+        Cat x = cat(c, name);
+        return x != null && role.equals(x.role);
+    }
+
+    /** 어디에도 안 맞을 때 넣는 분류의 지금 이름 */
+    public static String otherName(Context c) {
+        List<Cat> l = catDefs(c);
+        return l.get(l.size() - 1).name;
+    }
+
     public static List<String> cats(Context c) {
         List<String> out = new ArrayList<>();
-        for (String s : catsRaw(c).split(",")) {
-            String t = s.trim();
-            if (!t.isEmpty() && !out.contains(t)) out.add(t);
-        }
-        out.remove(OTHER);
-        out.add(OTHER);
+        for (Cat x : catDefs(c)) out.add(x.name);
         return out;
     }
 

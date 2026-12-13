@@ -86,7 +86,7 @@ public class Places {
         nm.createNotificationChannel(new NotificationChannel("near", "장소 알림", NotificationManager.IMPORTANCE_HIGH));
         Intent open = new Intent(c, MainActivity.class).putExtra("cat", place.category).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi = PendingIntent.getActivity(c, (int) (3000 + id), open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        String what = "송금".equals(place.category) ? "보낼 돈" : "할 일".equals(place.category) ? "할 일" : "살 것";
+        String what = Prefs.isRole(c, place.category, "money") ? "보낼 돈" : Prefs.isRole(c, place.category, "todo") ? "할 일" : "살 것";
         Notification nt = new Notification.Builder(c, "near")
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(place.name + " 근처예요 · " + what + " " + n + "개")

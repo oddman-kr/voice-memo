@@ -269,6 +269,21 @@ public class Db extends SQLiteOpenHelper {
         upd(id, v);
     }
 
+    /** 분류 이름이 바뀌면 항목과 장소도 새 이름으로 */
+    public void renameCategory(String from, String to) {
+        SQLiteDatabase d = getWritableDatabase();
+        ContentValues v = new ContentValues();
+        v.put("category", to);
+        d.update("item", v, "category=?", new String[]{from});
+        d.update("place", v, "category=?", new String[]{from});
+    }
+
+    public int countCategory(String cat) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT COUNT(*) FROM item WHERE category=?", new String[]{cat})) {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        }
+    }
+
     public void moveItem(long id, String category) {
         ContentValues v = new ContentValues();
         v.put("category", category);

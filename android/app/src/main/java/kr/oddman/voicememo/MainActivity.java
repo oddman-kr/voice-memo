@@ -142,24 +142,29 @@ public class MainActivity extends Activity {
     // ---------- 카테고리 색과 아이콘 ----------
 
     int[] catColors(String cat) {
-        switch (cat) {
-            case "할 일": return new int[]{0xFF6B5CE7, 0xFFF3F0FF};
-            case "송금": return new int[]{0xFF119E7A, 0xFFE8F7F1};
-            case "쿠팡": return new int[]{0xFFF2633A, 0xFFFFF1EC};
-            case "다이소": return new int[]{0xFFE0468A, 0xFFFFEEF5};
-            case "기타": return new int[]{0xFF6B7684, 0xFFF2F3F5};
-        }
+        Prefs.Cat c = Prefs.cat(this, cat);
+        if (c != null) return Prefs.PALETTE[Math.max(0, c.color) % Prefs.PALETTE.length];
         List<String> cats = allCats();
         return EXTRA[Math.max(0, cats.indexOf(cat)) % EXTRA.length];
     }
 
-    static int catIcon(String cat) {
-        switch (cat) {
-            case "할 일": return R.drawable.ic_task;
-            case "송금": return R.drawable.ic_send;
-            case "쿠팡": return R.drawable.ic_cart;
-            case "다이소": return R.drawable.ic_basket;
-            case "기타": return R.drawable.ic_more;
+    int catIcon(String cat) {
+        Prefs.Cat c = Prefs.cat(this, cat);
+        return iconRes(c == null ? "label" : c.icon);
+    }
+
+    static int iconRes(String key) {
+        switch (key) {
+            case "task": return R.drawable.ic_task;
+            case "send": return R.drawable.ic_send;
+            case "cart": return R.drawable.ic_cart;
+            case "basket": return R.drawable.ic_basket;
+            case "place": return R.drawable.ic_place;
+            case "person": return R.drawable.ic_person;
+            case "event": return R.drawable.ic_event;
+            case "bell": return R.drawable.ic_bell;
+            case "phone": return R.drawable.ic_phone;
+            case "more": return R.drawable.ic_more;
         }
         return R.drawable.ic_label;
     }
@@ -860,8 +865,8 @@ public class MainActivity extends Activity {
 
     private List<QuickAct> quickActs(Db.Item it) {
         List<QuickAct> out = new ArrayList<>();
-        if ("쿠팡".equals(it.category)) out.add(new QuickAct("쿠팡에서 찾기", R.drawable.ic_search, () -> openCoupang(it.text)));
-        if ("송금".equals(it.category)) out.add(new QuickAct("송금하기", R.drawable.ic_send, () -> sendMoney(it)));
+        if (Prefs.isRole(this, it.category, "coupang")) out.add(new QuickAct("쿠팡에서 찾기", R.drawable.ic_search, () -> openCoupang(it.text)));
+        if (Prefs.isRole(this, it.category, "money")) out.add(new QuickAct("송금하기", R.drawable.ic_send, () -> sendMoney(it)));
         Matcher m = PHONE.matcher(it.text + " " + (it.place == null ? "" : it.place));
         if (m.find()) {
             String num = m.group();
@@ -1046,7 +1051,7 @@ public class MainActivity extends Activity {
         sub.setPadding(0, dp(6), 0, 0);
         hc.addView(sub);
         h.addView(hc, weight());
-        if (!"송금".equals(cat)) {
+        if (!Prefs.isRole(this, cat, "money")) {
             int placeCount = 0;
             for (Db.Place pl : Db.get(this).places()) if (cat.equals(pl.category)) placeCount++;
             View pin = chipLabel(R.drawable.ic_place, placeCount > 0 ? "장소 " + placeCount + "곳" : "근처 알림", true, () -> placesSheet(cat));
@@ -1176,13 +1181,14 @@ public class MainActivity extends Activity {
     }
 
     /** 분류 결과로 만드는 한 줄 요약: "다이소 2개 · 송금 1건" (AI 비용 없음) */
-    static String itemsSummary(List<Db.Item> items) {
+    String itemsSummary(List<Db.Item> items) {
+        String money = Prefs.nameOfRole(this, "money");
         Map<String, Integer> cnt = new LinkedHashMap<>();
         for (Db.Item it : items) cnt.put(it.category, cnt.getOrDefault(it.category, 0) + 1);
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<String, Integer> e : cnt.entrySet()) {
             if (sb.length() > 0) sb.append(" · ");
-            sb.append(e.getKey()).append(' ').append(e.getValue()).append("송금".equals(e.getKey()) ? "건" : "개");
+            sb.append(e.getKey()).append(' ').append(e.getValue()).append(e.getKey().equals(money) ? "건" : "개");
         }
         if (items.size() == 1) sb.append(" · ").append(items.get(0).text);
         return sb.toString();
@@ -1689,9 +1695,14 @@ public class MainActivity extends Activity {
         ul.topMargin = dp(8);
         box.addView(ur, ul);
 
-        box.addView(fieldLabel("나눌 목록 (쉼표로 구분, '기타'는 항상 마지막)"));
-        EditText cats = input(Prefs.catsRaw(this), Prefs.DEFAULT_CATS);
-        box.addView(cats);
+        box.addView(fieldLabel("나눌 분류"));
+        LinearLayout cr = settingRow("분류 만들기·이름 바꾸기", String.join(" · ", Prefs.cats(this)));
+        ImageView cch = new ImageView(this);
+        cch.setImageResource(R.drawable.ic_chevron);
+        cch.setColorFilter(T4);
+        cr.addView(cch, lp(dp(20), dp(20)));
+        cr.setOnClickListener(v -> { ref[0].dismiss(); catsSheet(); });
+        box.addView(cr);
 
         box.addView(fieldLabel("AI 모델 (보통은 그대로 두세요)"));
         EditText model = input(Prefs.model(this), Prefs.DEFAULT_MODEL);
@@ -1700,8 +1711,7 @@ public class MainActivity extends Activity {
 
         TextView save = button("저장", true);
         save.setOnClickListener(v -> {
-            String c = cats.getText().toString().trim();
-            Prefs.save(this, key.getText().toString(), c.isEmpty() ? Prefs.DEFAULT_CATS : c, model.getText().toString());
+            Prefs.save(this, key.getText().toString(), Prefs.catsRaw(this), model.getText().toString());
             if (!Prefs.key(this).isEmpty()) {
                 for (Db.Memo m : Db.get(this).memos())
                     if (!"done".equals(m.status)) Classifier.enqueue(this, m.id);
@@ -1713,6 +1723,205 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams sl = lp(-1, dp(54));
         sl.topMargin = dp(28);
         box.addView(save, sl);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        ref[0] = sheet(sv);
+        if (ref[0].getWindow() != null)
+            ref[0].getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+    }
+
+    // ---------- 분류 관리 ----------
+
+    private void catsSheet() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(tv("분류 관리", 22, T1, 3));
+        TextView sub = tv("눌러서 이름·설명·모양을 바꿀 수 있어요.\n설명을 적어 두면 AI가 그 기준으로 나눠요.", 14, T3, 0);
+        sub.setLineSpacing(dp(3), 1f);
+        sub.setPadding(0, dp(6), 0, dp(14));
+        box.addView(sub);
+        final Dialog[] ref = new Dialog[1];
+        LinearLayout g = group();
+        List<Prefs.Cat> defs = Prefs.catDefs(this);
+        for (int i = 0; i < defs.size(); i++) {
+            Prefs.Cat c = defs.get(i);
+            if (i > 0) g.addView(divider(60));
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(14), dp(12), dp(12), dp(12));
+            int[] cc = Prefs.PALETTE[c.color % Prefs.PALETTE.length];
+            row.addView(iconBox(iconRes(c.icon), cc[0], cc[1], 34, 19, 10));
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setPadding(dp(12), 0, 0, 0);
+            col.addView(tv(c.name, 16, T1, 2));
+            String h = c.hint.isEmpty() ? "설명 없음 · 이름 뜻으로 나눠요" : c.hint;
+            if ("other".equals(c.role)) h += " · 항상 마지막";
+            TextView ht = tv(h, 13, T3, 0);
+            ht.setPadding(0, dp(3), 0, 0);
+            ht.setMaxLines(1);
+            ht.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(ht);
+            row.addView(col, weight());
+            ImageView ch = new ImageView(this);
+            ch.setImageResource(R.drawable.ic_chevron);
+            ch.setColorFilter(T4);
+            row.addView(ch, lp(dp(20), dp(20)));
+            final int idx = i;
+            row.setOnClickListener(v -> { ref[0].dismiss(); catEditSheet(idx); });
+            g.addView(row);
+        }
+        box.addView(g);
+        TextView add = button("+ 새 분류 만들기", true);
+        add.setOnClickListener(v -> { ref[0].dismiss(); catEditSheet(-1); });
+        LinearLayout.LayoutParams al = lp(-1, dp(54));
+        al.topMargin = dp(8);
+        box.addView(add, al);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        ref[0] = sheet(sv);
+    }
+
+    /** idx < 0 이면 새로 만들기 */
+    private void catEditSheet(int idx) {
+        List<Prefs.Cat> defs = Prefs.catDefs(this);
+        boolean isNew = idx < 0 || idx >= defs.size();
+        Prefs.Cat cur = isNew ? new Prefs.Cat("", "label", (defs.size() + 4) % Prefs.PALETTE.length, "", "") : defs.get(idx);
+        final String[] icon = {cur.icon};
+        final int[] color = {cur.color % Prefs.PALETTE.length};
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(tv(isNew ? "새 분류" : "분류 고치기", 22, T1, 3));
+
+        box.addView(fieldLabel("이름"));
+        EditText name = input(cur.name, "예: 이마트, 회사, 병원");
+        name.setSingleLine(true);
+        name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(12)});
+        box.addView(name);
+
+        box.addView(fieldLabel("여기에 넣을 것 (AI가 보는 설명)"));
+        EditText hint = input(cur.hint, "예: 이마트에서 살 식재료와 생필품");
+        hint.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(60)});
+        box.addView(hint);
+
+        box.addView(fieldLabel("모양"));
+        LinearLayout icons = new LinearLayout(this);
+        LinearLayout colors = new LinearLayout(this);
+        Runnable[] paint = new Runnable[1];
+        paint[0] = () -> {
+            icons.removeAllViews();
+            colors.removeAllViews();
+            int[] cc = Prefs.PALETTE[color[0]];
+            for (String k : Prefs.ICONS) {
+                boolean on = k.equals(icon[0]);
+                View b = iconBox(iconRes(k), on ? cc[0] : T3, on ? cc[1] : BG, 42, 21, 12);
+                LinearLayout.LayoutParams l = lp(dp(42), dp(42));
+                l.rightMargin = dp(8);
+                b.setLayoutParams(l);
+                b.setOnClickListener(v -> { icon[0] = k; paint[0].run(); });
+                icons.addView(b);
+            }
+            for (int i = 0; i < Prefs.PALETTE.length; i++) {
+                final int ci = i;
+                GradientDrawable dot = oval(Prefs.PALETTE[i][0]);
+                if (i == color[0]) dot.setStroke(dp(3), T1);
+                View d = new View(this);
+                d.setBackground(dot);
+                LinearLayout.LayoutParams l = lp(dp(32), dp(32));
+                l.rightMargin = dp(10);
+                d.setLayoutParams(l);
+                d.setOnClickListener(v -> { color[0] = ci; paint[0].run(); });
+                colors.addView(d);
+            }
+        };
+        paint[0].run();
+        android.widget.HorizontalScrollView hs1 = new android.widget.HorizontalScrollView(this);
+        hs1.setHorizontalScrollBarEnabled(false);
+        hs1.addView(icons);
+        box.addView(hs1);
+        android.widget.HorizontalScrollView hs2 = new android.widget.HorizontalScrollView(this);
+        hs2.setHorizontalScrollBarEnabled(false);
+        hs2.setPadding(0, dp(14), 0, 0);
+        hs2.addView(colors);
+        box.addView(hs2);
+
+        final Dialog[] ref = new Dialog[1];
+        TextView save = button("저장", true);
+        save.setOnClickListener(v -> {
+            String n = name.getText().toString().replace(",", " ").trim();
+            if (n.isEmpty()) { Toast.makeText(this, "이름을 적어 주세요", Toast.LENGTH_SHORT).show(); return; }
+            List<Prefs.Cat> all = Prefs.catDefs(this);
+            for (int i = 0; i < all.size(); i++)
+                if (all.get(i).name.equals(n) && i != idx) { Toast.makeText(this, "같은 이름이 이미 있어요", Toast.LENGTH_SHORT).show(); return; }
+            String h = hint.getText().toString().trim();
+            if (isNew) {
+                all.add(all.size() - 1, new Prefs.Cat(n, icon[0], color[0], h, ""));
+            } else {
+                Prefs.Cat c = all.get(idx);
+                String old = c.name;
+                c.name = n; c.hint = h; c.icon = icon[0]; c.color = color[0];
+                if (!old.equals(n)) {
+                    Db.get(this).renameCategory(old, n);
+                    if (screen == CAT && old.equals(catName)) catName = n;
+                }
+            }
+            Prefs.saveCatDefs(this, all);
+            ref[0].dismiss();
+            Toast.makeText(this, "저장했어요", Toast.LENGTH_SHORT).show();
+            refresh();
+            catsSheet();
+        });
+        LinearLayout.LayoutParams sl = lp(-1, dp(54));
+        sl.topMargin = dp(24);
+        box.addView(save, sl);
+
+        if (!isNew) {
+            LinearLayout more = new LinearLayout(this);
+            more.setGravity(Gravity.CENTER);
+            more.setPadding(0, dp(14), 0, 0);
+            boolean other = "other".equals(cur.role);
+            if (idx > 0 && !other) {
+                TextView up = tv("위로 올리기", 15, T2, 2);
+                up.setPadding(dp(14), dp(6), dp(14), dp(6));
+                up.setOnClickListener(v -> {
+                    List<Prefs.Cat> all = Prefs.catDefs(this);
+                    Prefs.Cat c = all.remove(idx);
+                    all.add(idx - 1, c);
+                    Prefs.saveCatDefs(this, all);
+                    ref[0].dismiss();
+                    refresh();
+                    catsSheet();
+                });
+                more.addView(up);
+            }
+            if (!other) {
+                TextView del = tv("분류 삭제", 15, RED, 2);
+                del.setPadding(dp(14), dp(6), dp(14), dp(6));
+                del.setOnClickListener(v -> {
+                    ref[0].dismiss();
+                    String otherName = Prefs.otherName(this);
+                    int n = Db.get(this).countCategory(cur.name);
+                    confirm("'" + cur.name + "' 분류를 지울까요?",
+                            n > 0 ? "여기 있던 항목 " + n + "개는 '" + otherName + "'로 옮겨져요." : "비어 있는 분류예요.", "삭제", () -> {
+                                List<Prefs.Cat> all = Prefs.catDefs(this);
+                                Prefs.Cat c = Prefs.find(all, cur.name);
+                                if (c != null) all.remove(c);
+                                Prefs.saveCatDefs(this, all);
+                                Db.get(this).renameCategory(cur.name, otherName);
+                                if (screen == CAT && cur.name.equals(catName)) { screen = HOME; catName = null; }
+                                refresh();
+                                catsSheet();
+                            });
+                });
+                more.addView(del);
+            } else {
+                TextView note = tv("어디에도 안 맞는 건 여기로 와요. 지울 수는 없어요.", 13, T3, 0);
+                more.addView(note);
+            }
+            box.addView(more);
+        }
 
         ScrollView sv = new ScrollView(this);
         sv.addView(box);

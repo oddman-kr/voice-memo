@@ -103,6 +103,19 @@ jobs:
           adb shell input swipe 540 2000 540 400 300
           adb shell input swipe 540 2000 540 400 300
           shot 07_settings2
+          python3 tap.py "분류 만들기·이름 바꾸기"
+          shot 07b_cats
+          python3 tap.py "+ 새 분류 만들기"
+          sleep 2
+          python3 tap.py "예: 이마트, 회사, 병원" || true
+          adb shell input text "Emart"
+          shot 07c_new_cat
+          python3 tap.py "저장"
+          shot 07d_cats_after
+          adb shell input keyevent 4
+          sleep 1
+          python3 tap.py "설정"
+          sleep 1
           adb shell input keyevent 4
           sleep 1
           python3 tap.py "설정"

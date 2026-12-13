@@ -59,17 +59,19 @@ function seoulTime(ms: number): string {
 
 const clip = (s: unknown, n: number) => String(s ?? "").replace(/[\r\n|]+/g, " ").trim().slice(0, n);
 
-function buildPrompt(cats: string[], createdMs: number, open: any[], typed: boolean): string {
+function buildPrompt(cats: string[], hints: Record<string, string>, createdMs: number, open: any[], typed: boolean): string {
+  const other = cats[cats.length - 1];
   const src = typed ? "메모" : "녹음";
   let p = typed
     ? "너는 개인 메모 정리 도우미야. 맨 아래 사용자가 직접 쓴 한국어 메모를 읽고 아래 JSON으로 정리해.\n"
     : "너는 개인 음성 메모 정리 도우미야. 첨부한 한국어 녹음을 듣고 아래 JSON으로 정리해.\n";
   p += `${src}한 시각: ${seoulTime(createdMs)}\n\n`;
-  p += "카테고리(반드시 이 중 하나를 그대로 써):\n" + cats.map((c) => `- ${c}\n`).join("") + "\n";
+  p += "카테고리(반드시 ':' 앞의 이름 하나를 그대로 써. ':' 뒤는 거기에 넣을 것 설명):\n"
+    + cats.map((c) => `- ${c}${hints[c] ? " : " + hints[c] : ""}\n`).join("") + "\n";
   p += "공통 규칙:\n"
     + "- transcript: 빈 문자열로 둬. 받아쓰기는 필요 없어.\n"
     + "- items의 text는 짧고 분명하게 (예: '건전지 AA 4개', '엄마한테 5만원 보내기', '정형외과 예약').\n"
-    + `- 쿠팡에서 살 것은 '쿠팡', 다이소에서 살 것은 '다이소', 언제까지 해야 하는 일이나 일정은 '할 일', 누군가에게 돈을 보내거나 갚아야 하면 '송금'. 그 밖의 카테고리는 이름 뜻에 맞게 고르고, 어디에도 안 맞으면 '${OTHER}'.\n`
+    + `- 카테고리는 설명에 맞춰 고르고, 설명이 없으면 이름 뜻에 맞게 골라. 어디에도 안 맞으면 '${other}'.\n`
     + `- due: 기한·날짜가 나오면 ${src}한 시각 기준으로 계산해서 'YYYY-MM-DD' (시간도 있으면 'YYYY-MM-DD HH:mm', 24시간제). 없으면 빈 문자열.\n`
     + "- repeat: '매일/매주/매달/매년' 같은 반복이면 daily, weekly, monthly, yearly 중 하나. due에는 다가오는 첫 날짜. 반복이 아니면 빈 문자열.\n"
     + "- amount: 금액은 '50,000원'처럼. person: 관련된 사람의 이름이나 호칭(엄마, 팀장님 등). place: 병원·가게·관공서 같은 장소 이름이 나오면 그 이름(예: '정형외과', '주민센터'). 없으면 빈 문자열.\n";
@@ -167,7 +169,7 @@ function clean(data: any, cats: string[], openIds: Set<number>) {
     const rep = nz(o?.repeat).toLowerCase();
     const due = nz(o?.due);
     return [{
-      category: cats.includes(cat) ? cat : OTHER, text, due,
+      category: cats.includes(cat) ? cat : cats[cats.length - 1], text, due,
       amount: nz(o?.amount), person: nz(o?.person), place: nz(o?.place),
       repeat: ["daily", "weekly", "monthly", "yearly"].includes(rep) && due ? rep : "",
     }];
@@ -211,9 +213,15 @@ Deno.serve(async (req) => {
       if (b64.length > MAX_B64) return json(413, { error: "too_long", message: "녹음이 너무 길어요. 나눠서 녹음해 주세요" });
       const mime = ["audio/aac", "audio/mp4", "audio/m4a", "audio/ogg", "audio/wav"].includes(body.mime) ? body.mime : "audio/aac";
 
-      let cats: string[] = (Array.isArray(body.cats) ? body.cats : []).map((c: unknown) => clip(c, 20)).filter(Boolean).slice(0, 15);
-      if (!cats.includes(OTHER)) cats.push(OTHER);
+      // cats: ["이름", ...] 또는 [{name, hint}, ...]. 마지막이 '어디에도 안 맞는 것' 분류
+      const hints: Record<string, string> = {};
+      let cats: string[] = (Array.isArray(body.cats) ? body.cats : []).slice(0, 20).map((c: any) => {
+        const n = clip(typeof c === "string" ? c : c?.name, 20);
+        if (n && c && typeof c === "object") hints[n] = clip(c.hint, 60);
+        return n;
+      }).filter(Boolean);
       cats = [...new Set(cats)];
+      if (!cats.length) cats.push(OTHER);
       const now = Date.now();
       let created = Number(body.created_ms);
       if (!Number.isFinite(created) || created > now + 86_400_000 || created < now - 60 * 86_400_000) created = now;
@@ -233,7 +241,7 @@ Deno.serve(async (req) => {
         contents: [{
           role: "user",
           parts: [
-            { text: buildPrompt(cats, created, open, !!typed) },
+            { text: buildPrompt(cats, hints, created, open, !!typed) },
             typed ? { text: "\n[메모 내용]\n" + typed } : { inline_data: { mime_type: mime, data: b64 } },
           ],
         }],

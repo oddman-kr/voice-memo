@@ -71,7 +71,7 @@ public class Classifier {
                 Collections.sort(open, (a, b) -> Long.compare(b.created, a.created));
                 if (open.size() > 80) open = new ArrayList<>(open.subList(0, 80));
             }
-            Gemini.Result r = Gemini.analyze(key, Prefs.model(app), f, typed, Prefs.cats(app), m.created, m.meeting(), open);
+            Gemini.Result r = Gemini.analyze(key, Prefs.model(app), f, typed, Prefs.catDefs(app), m.created, m.meeting(), open);
             if (typed != null) r.transcript = typed; // 쓴 글은 그대로 남겨요
 
             StringBuilder done = new StringBuilder();

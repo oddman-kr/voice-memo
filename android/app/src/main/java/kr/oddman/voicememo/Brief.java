@@ -45,9 +45,10 @@ public class Brief {
         for (Db.Memo m : Db.get(c).memos()) if ("waiting".equals(m.status)) waiting++;
         if (open.isEmpty() && waiting == 0) return;
         int overdue = 0, today = 0, money = 0;
+        String moneyCat = Prefs.nameOfRole(c, "money");
         List<Db.Item> dated = new ArrayList<>();
         for (Db.Item it : open) {
-            if ("송금".equals(it.category)) money++;
+            if (moneyCat != null && moneyCat.equals(it.category)) money++;
             if (it.due == null) continue;
             long d = daysOf(it.due);
             if (d < 0) overdue++;
