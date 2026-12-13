@@ -1787,7 +1787,13 @@ public class MainActivity extends Activity {
     private void catEditSheet(int idx) {
         List<Prefs.Cat> defs = Prefs.catDefs(this);
         boolean isNew = idx < 0 || idx >= defs.size();
-        Prefs.Cat cur = isNew ? new Prefs.Cat("", "label", (defs.size() + 4) % Prefs.PALETTE.length, "", "") : defs.get(idx);
+        int freeColor = 5;
+        for (int i = Prefs.PALETTE.length - 1; i >= 0; i--) {
+            boolean used = false;
+            for (Prefs.Cat d : defs) if (d.color % Prefs.PALETTE.length == i) used = true;
+            if (!used) freeColor = i;
+        }
+        Prefs.Cat cur = isNew ? new Prefs.Cat("", "label", freeColor, "", "") : defs.get(idx);
         final String[] icon = {cur.icon};
         final int[] color = {cur.color % Prefs.PALETTE.length};
 
