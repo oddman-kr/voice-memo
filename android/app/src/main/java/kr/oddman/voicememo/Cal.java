@@ -77,7 +77,7 @@ public class Cal {
             ContentValues v = new ContentValues();
             v.put(CalendarContract.Events.CALENDAR_ID, cal.id);
             v.put(CalendarContract.Events.TITLE, it.text);
-            StringBuilder desc = new StringBuilder("음성 메모에서 추가 (").append(it.category).append(")");
+            StringBuilder desc = new StringBuilder("음메에서 추가 (").append(it.category).append(")");
             if (it.amount != null) desc.append("\n금액: ").append(it.amount);
             if (it.person != null) desc.append("\n사람: ").append(it.person);
             v.put(CalendarContract.Events.DESCRIPTION, desc.toString());

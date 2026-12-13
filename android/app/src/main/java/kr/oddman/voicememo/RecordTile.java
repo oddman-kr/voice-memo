@@ -13,7 +13,7 @@ public class RecordTile extends TileService {
         Tile t = getQsTile();
         if (t == null) return;
         t.setState(RecordService.recording ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
-        t.setLabel(RecordService.recording ? "녹음 저장" : "음성 메모");
+        t.setLabel(RecordService.recording ? "녹음 저장" : "음메 녹음");
         t.updateTile();
     }
 

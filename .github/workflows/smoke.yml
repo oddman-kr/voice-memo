@@ -143,6 +143,11 @@ jobs:
           shot 13_after_pass
           python3 tap.py "기록"
           shot 14_history_after
+          adb shell input keyevent 3
+          sleep 2
+          adb shell input swipe 540 1900 540 500 300
+          sleep 2
+          shot 15_launcher
           adb logcat -d -b crash > crash.txt
           adb logcat -d | grep -E "AndroidRuntime|FATAL|System.err" | head -80 > app.txt
           echo "---- crash ----"; cat crash.txt; echo "---- app ----"; cat app.txt

@@ -436,7 +436,7 @@ public class MainActivity extends Activity {
         if (open.isEmpty()) {
             if (waitingNow > 0) return; // 대기 카드가 이미 할 일을 알려줘요
             boolean anyMemo = !Db.get(this).memos().isEmpty();
-            empty(R.drawable.ic_mic, anyMemo ? "남은 게 없어요" : "떠오르면 바로 말해 보세요",
+            empty(R.drawable.ic_cow, anyMemo ? "남은 게 없어요" : "떠오르면 바로 말해 보세요",
                     anyMemo ? "새로 생긴 일은 아래 버튼으로 말하거나\n위의 '글로 적기'로 써 두세요." : "아래 버튼이나 홈 화면 위젯을 누르고 말하면\n살 것, 할 일, 보낼 돈으로 알아서 나눠 드려요.\n말하기 어려울 땐 위의 '글로 적기'를 쓰세요.");
             return;
         }
@@ -749,7 +749,13 @@ public class MainActivity extends Activity {
         c.setOrientation(LinearLayout.VERTICAL);
         c.setGravity(Gravity.CENTER_HORIZONTAL);
         c.setPadding(dp(24), dp(48), dp(24), dp(24));
-        c.addView(iconBox(icon, T3, WHITE, 64, 28, -1));
+        if (icon == R.drawable.ic_cow) {
+            ImageView cow = new ImageView(this);
+            cow.setImageResource(icon);
+            c.addView(cow, lp(dp(96), dp(96)));
+        } else {
+            c.addView(iconBox(icon, T3, WHITE, 64, 28, -1));
+        }
         TextView h = tv(head, 18, T1, 3);
         h.setGravity(Gravity.CENTER);
         h.setPadding(0, dp(18), 0, dp(8));
@@ -1656,7 +1662,7 @@ public class MainActivity extends Activity {
                 on ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                 PackageManager.DONT_KILL_APP));
         box.addView(qr);
-        TextView qh = tv("• 알림창을 내려 빠른 설정 편집(연필) → '음성 메모' 버튼 추가\n• 앱 아이콘 길게 누르기 → 바로 녹음\n• 잠금화면에서도 빠른 설정 버튼으로 녹음돼요", 13, T3, 0);
+        TextView qh = tv("• 알림창을 내려 빠른 설정 편집(연필) → '음메 녹음' 버튼 추가\n• 앱 아이콘 길게 누르기 → 바로 녹음\n• 잠금화면에서도 빠른 설정 버튼으로 녹음돼요", 13, T3, 0);
         qh.setLineSpacing(dp(5), 1f);
         qh.setPadding(dp(4), dp(12), 0, 0);
         box.addView(qh);
