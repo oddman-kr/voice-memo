@@ -40,10 +40,20 @@ public class Classifier {
             db.setStatus(id, "nokey", null);
             return;
         }
-        File f = new File(m.path);
-        if (!f.exists()) {
-            db.setStatus(id, "error", "녹음 파일이 없어요");
-            return;
+        File f = null;
+        String typed = null;
+        if (m.typed()) {
+            typed = m.transcript == null ? "" : m.transcript.trim();
+            if (typed.isEmpty()) {
+                db.setStatus(id, "error", "메모 내용이 비어 있어요");
+                return;
+            }
+        } else {
+            f = m.path == null ? null : new File(m.path);
+            if (f == null || !f.exists()) {
+                db.setStatus(id, "error", "녹음 파일이 없어요");
+                return;
+            }
         }
         int reserved = Entitlement.reserve(app);
         if (reserved < 0) {
@@ -61,7 +71,8 @@ public class Classifier {
                 Collections.sort(open, (a, b) -> Long.compare(b.created, a.created));
                 if (open.size() > 80) open = new ArrayList<>(open.subList(0, 80));
             }
-            Gemini.Result r = Gemini.analyze(key, Prefs.model(app), f, Prefs.cats(app), m.created, m.meeting(), open);
+            Gemini.Result r = Gemini.analyze(key, Prefs.model(app), f, typed, Prefs.cats(app), m.created, m.meeting(), open);
+            if (typed != null) r.transcript = typed; // 쓴 글은 그대로 남겨요
 
             StringBuilder done = new StringBuilder();
             for (Gemini.Action a : r.actions) {

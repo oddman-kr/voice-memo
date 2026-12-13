@@ -48,6 +48,8 @@ public class Db extends SQLiteOpenHelper {
         public String path, transcript, status, error, kind, title, summary, actions;
 
         public boolean meeting() { return "meeting".equals(kind); }
+        /** 녹음이 아니라 직접 글로 쓴 메모 */
+        public boolean typed() { return "text".equals(kind); }
     }
 
     public static class Item {
@@ -84,6 +86,26 @@ public class Db extends SQLiteOpenHelper {
         v.put("status", "pending");
         v.put("kind", kind);
         return getWritableDatabase().insert("memo", null, v);
+    }
+
+    /** 글로 쓴 메모: 녹음 파일 없이 쓴 내용을 transcript에 둬요 */
+    public long addTextMemo(String text, long created) {
+        ContentValues v = new ContentValues();
+        v.putNull("path");
+        v.put("created", created);
+        v.put("duration", 0);
+        v.put("status", "pending");
+        v.put("kind", "text");
+        v.put("transcript", text);
+        return getWritableDatabase().insert("memo", null, v);
+    }
+
+    public void setTranscript(long id, String text) {
+        ContentValues v = new ContentValues();
+        v.put("transcript", text);
+        v.put("status", "pending");
+        v.putNull("error");
+        getWritableDatabase().update("memo", v, "id=?", a(id));
     }
 
     public void setStatus(long id, String status, String error) {

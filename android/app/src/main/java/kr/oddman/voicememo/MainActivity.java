@@ -421,6 +421,7 @@ public class MainActivity extends Activity {
         String headline = !open.isEmpty() ? "남은 것 " + open.size() + "개"
                 : waitingNow > 0 ? "정리할 녹음 " + waitingNow + "개" : "다 끝냈어요";
         head.addView(tv(headline, 26, T1, 3), weight());
+        head.addView(writePill());
         View gear = iconBox(R.drawable.ic_settings, T3, BG, 40, 22, -1);
         gear.setOnClickListener(v -> openSettings());
         gear.setContentDescription("설정");
@@ -436,7 +437,7 @@ public class MainActivity extends Activity {
             if (waitingNow > 0) return; // 대기 카드가 이미 할 일을 알려줘요
             boolean anyMemo = !Db.get(this).memos().isEmpty();
             empty(R.drawable.ic_mic, anyMemo ? "남은 게 없어요" : "떠오르면 바로 말해 보세요",
-                    anyMemo ? "새로 생긴 일은 아래 버튼으로 말해 두세요." : "아래 버튼이나 홈 화면 위젯을 누르고 말하면\n살 것, 할 일, 보낼 돈으로 알아서 나눠 드려요.");
+                    anyMemo ? "새로 생긴 일은 아래 버튼으로 말하거나\n위의 '글로 적기'로 써 두세요." : "아래 버튼이나 홈 화면 위젯을 누르고 말하면\n살 것, 할 일, 보낼 돈으로 알아서 나눠 드려요.\n말하기 어려울 땐 위의 '글로 적기'를 쓰세요.");
             return;
         }
 
@@ -1074,11 +1075,12 @@ public class MainActivity extends Activity {
         LinearLayout th = new LinearLayout(this);
         th.setGravity(Gravity.CENTER_VERTICAL);
         th.setPadding(dp(6), dp(18), 0, dp(8));
-        th.addView(tv("녹음 기록", 26, T1, 3), weight());
+        th.addView(tv("메모 기록", 26, T1, 3), weight());
+        th.addView(writePill());
         list.addView(th);
         List<Db.Memo> memos = Db.get(this).memos();
         if (memos.isEmpty()) {
-            empty(R.drawable.ic_history, "아직 녹음이 없어요", "가운데 버튼을 누르고 말해 보세요.");
+            empty(R.drawable.ic_history, "아직 메모가 없어요", "가운데 버튼을 누르고 말하거나 '글로 적기'로 써 보세요.");
             return;
         }
         String curDay = null;
@@ -1118,6 +1120,10 @@ public class MainActivity extends Activity {
             lead = iconBox(R.drawable.ic_refresh, RED, 0xFFFFF0F1, 38, 20, -1);
             lead.setOnClickListener(v -> reclassify(m));
             lead.setContentDescription("다시 정리");
+        } else if (m.typed()) {
+            lead = iconBox(R.drawable.ic_edit, T1, BG, 38, 17, -1);
+            lead.setOnClickListener(v -> memoSheet(m));
+            lead.setContentDescription("글 메모");
         } else {
             lead = iconBox(playingMemo == m.id ? R.drawable.ic_pause : R.drawable.ic_play, T1, BG, 38, 18, -1);
             lead.setOnClickListener(v -> togglePlay(m));
@@ -1153,7 +1159,7 @@ public class MainActivity extends Activity {
         else if ("waiting".equals(m.status)) tail = "정리 대기 · 눌러서 정리하기";
         else tail = count > 0 ? count + "개 정리됨" : "정리할 내용 없음";
         if (m.actions != null && !error && !running) tail += " · " + m.actions.split("\n").length + "개 처리";
-        TextView mt = tv((m.meeting() ? "회의 · " : "") + clock(m.created) + " · " + dur(m.duration) + " · " + tail, 13, error ? RED : T3, 0);
+        TextView mt = tv((m.meeting() ? "회의 · " : "") + clock(m.created) + " · " + (m.typed() ? "글 메모" : dur(m.duration)) + " · " + tail, 13, error ? RED : T3, 0);
         mt.setPadding(0, dp(6), 0, 0);
         col.addView(mt);
         r.addView(col, weight());
@@ -1181,12 +1187,80 @@ public class MainActivity extends Activity {
         Classifier.enqueue(this, m.id);
     }
 
+    /** "글로 적기" 버튼: 녹음 대신 직접 타이핑해서 메모 */
+    private View writePill() {
+        LinearLayout p = new LinearLayout(this);
+        p.setGravity(Gravity.CENTER_VERTICAL);
+        p.setPadding(dp(12), 0, dp(14), 0);
+        p.setBackground(round(WHITE, 20));
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(R.drawable.ic_edit);
+        iv.setColorFilter(T1);
+        p.addView(iv, lp(dp(16), dp(16)));
+        TextView t = tv("글로 적기", 14, T1, 2);
+        t.setPadding(dp(6), 0, 0, 0);
+        p.addView(t);
+        p.setContentDescription("글로 메모 적기");
+        p.setOnClickListener(v -> textMemoSheet(null));
+        LinearLayout.LayoutParams l = lp(-2, dp(36));
+        l.rightMargin = dp(4);
+        p.setLayoutParams(l);
+        return p;
+    }
+
+    /** 직접 쓰는 메모. edit가 있으면 그 메모를 고쳐서 다시 정리해요 */
+    private void textMemoSheet(Db.Memo edit) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(tv(edit == null ? "글로 메모하기" : "메모 고치기", 20, T1, 3));
+        TextView sub = tv("쓰고 저장하면 말로 한 메모처럼 알아서 나눠 드려요.", 14, T3, 0);
+        sub.setPadding(0, dp(6), 0, 0);
+        box.addView(sub);
+        EditText e = input(edit == null ? "" : (edit.transcript == null ? "" : edit.transcript),
+                "예: 다이소에서 건전지랑 수세미 사기, 금요일까지 보고서 내기, 엄마한테 5만원 보내기");
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        e.setTypeface(fM);
+        e.setSingleLine(false);
+        e.setMinLines(4);
+        e.setMaxLines(10);
+        e.setGravity(Gravity.TOP | Gravity.START);
+        e.setLineSpacing(dp(3), 1f);
+        e.setSelection(e.getText().length());
+        LinearLayout.LayoutParams el = lp(-1, -2);
+        el.topMargin = dp(16);
+        el.bottomMargin = dp(16);
+        box.addView(e, el);
+        final Dialog[] ref = new Dialog[1];
+        TextView save = button(edit == null ? "저장하고 정리하기" : "고치고 다시 정리하기", true);
+        save.setOnClickListener(v -> {
+            String txt = e.getText().toString().trim();
+            if (txt.isEmpty()) { Toast.makeText(this, "내용을 적어 주세요", Toast.LENGTH_SHORT).show(); return; }
+            if (txt.length() > 2000) txt = txt.substring(0, 2000);
+            long id;
+            if (edit == null) {
+                id = Db.get(this).addTextMemo(txt, System.currentTimeMillis());
+            } else {
+                id = edit.id;
+                Db.get(this).setTranscript(id, txt);
+            }
+            ref[0].dismiss();
+            if (Prefs.key(this).isEmpty()) Db.get(this).setStatus(id, "nokey", null);
+            else Classifier.enqueue(this, id);
+            refresh();
+        });
+        box.addView(save, lp(-1, dp(54)));
+        ref[0] = sheet(box);
+        if (ref[0].getWindow() != null)
+            ref[0].getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        e.requestFocus();
+    }
+
     private void memoSheet(Db.Memo m) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         String head = m.meeting() ? (m.title != null ? m.title : "회의 녹음") : dayName(m.created) + " " + clock(m.created);
         box.addView(tv(head, 20, T1, 3));
-        TextView d = tv((m.meeting() ? "회의 · " + dayName(m.created) + " " + clock(m.created) + " · " : "") + dur(m.duration) + " 녹음", 14, T3, 0);
+        TextView d = tv(m.typed() ? "글로 쓴 메모" : (m.meeting() ? "회의 · " + dayName(m.created) + " " + clock(m.created) + " · " : "") + dur(m.duration) + " 녹음", 14, T3, 0);
         d.setPadding(0, dp(6), 0, 0);
         box.addView(d);
 
@@ -1253,8 +1327,8 @@ public class MainActivity extends Activity {
 
         final Dialog[] ref = new Dialog[1];
         LinearLayout btns = new LinearLayout(this);
-        TextView play = button(playingMemo == m.id ? "멈추기" : "듣기", true);
-        play.setOnClickListener(v -> { ref[0].dismiss(); togglePlay(m); });
+        TextView play = button(m.typed() ? "고치기" : playingMemo == m.id ? "멈추기" : "듣기", true);
+        play.setOnClickListener(v -> { ref[0].dismiss(); if (m.typed()) textMemoSheet(m); else togglePlay(m); });
         btns.addView(play, new LinearLayout.LayoutParams(0, dp(54), 1));
         TextView again = button("다시 정리", false);
         again.setOnClickListener(v -> { ref[0].dismiss(); reclassify(m); });
@@ -1265,12 +1339,12 @@ public class MainActivity extends Activity {
         bl.topMargin = dp(22);
         box.addView(btns, bl);
 
-        TextView del = tv("녹음 삭제", 15, RED, 1);
+        TextView del = tv(m.typed() ? "메모 삭제" : "녹음 삭제", 15, RED, 1);
         del.setGravity(Gravity.CENTER);
         del.setPadding(0, dp(18), 0, dp(4));
         del.setOnClickListener(v -> {
             ref[0].dismiss();
-            confirm("이 녹음을 지울까요?", "녹음과 여기서 나온 항목, 캘린더 일정이 모두 지워져요.", "삭제", () -> {
+            confirm(m.typed() ? "이 메모를 지울까요?" : "이 녹음을 지울까요?", (m.typed() ? "메모" : "녹음") + "와 여기서 나온 항목, 캘린더 일정이 모두 지워져요.", "삭제", () -> {
                 if (playingMemo == m.id) stopPlayer();
                 for (Db.Item it : Db.get(this).itemsOfMemo(m.id)) Cal.deleteEvent(this, it.eventId);
                 Db.get(this).deleteMemo(m.id);
@@ -1839,6 +1913,7 @@ public class MainActivity extends Activity {
 
     private void togglePlay(Db.Memo m) {
         if (playingMemo == m.id) { stopPlayer(); refresh(); return; }
+        if (m.path == null) return;
         stopPlayer();
         try {
             player = new MediaPlayer();
