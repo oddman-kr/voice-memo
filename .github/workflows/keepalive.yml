@@ -1,0 +1,54 @@
+name: 수파베이스 깨우기
+
+# 무료 플랜 프로젝트는 7일 동안 요청이 없으면 일시정지돼요.
+# 3일마다 두 프로젝트에 가벼운 요청을 보내 깨어 있게 해요. (데이터는 읽거나 쓰지 않음)
+on:
+  schedule:
+    - cron: "17 0 */3 * *"   # 3일마다 오전 9시 17분(한국 시간)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 프로젝트에 요청 보내기
+        shell: bash
+        run: |
+          set -u
+          fail=0
+          ping() {
+            local name="$1" url="$2" key="$3"
+            # 1) DB까지 닿는 가벼운 함수(keepalive) 호출
+            code=$(curl -s -o /tmp/out -w '%{http_code}' --max-time 60 -X POST "$url/rest/v1/rpc/keepalive" \
+              -H "apikey: $key" -H "Content-Type: application/json" -d '{}')
+            if [ "$code" = "200" ]; then echo "$name: OK $(cat /tmp/out)"; return; fi
+            # 2) 함수가 아직 없으면 API 상태 확인으로 대신
+            code2=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$url/auth/v1/health" -H "apikey: $key")
+            curl -s -o /dev/null --max-time 60 "$url/rest/v1/" -H "apikey: $key" || true
+            echo "$name: keepalive $code, auth health $code2"
+            if [ "$code2" != "200" ]; then echo "::error::$name 응답 없음 ($code / $code2). 대시보드에서 일시정지됐는지 확인하세요"; fail=1; fi
+          }
+          ping "썰마카세+음메" "https://rkcgqhmnhiwgfzglkvto.supabase.co" "sb_publishable_rB51q8wYFBpSAPw8opTN_w__tBl5mdN"
+          ping "툭장부" "https://tognnsgghtmnwfwksegp.supabase.co" "sb_publishable_VaTsnqKViXWOaoh3SmTd3g_VceRqIa9"
+          exit $fail
+
+      # GitHub은 60일 동안 커밋이 없는 저장소의 예약 실행을 꺼 버려요. 50일이 넘으면 빈 커밋을 남겨 막아요.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: 예약 실행이 꺼지지 않게 하기
+        shell: bash
+        run: |
+          last=$(git log -1 --format=%ct)
+          now=$(date +%s)
+          days=$(( (now - last) / 86400 ))
+          echo "마지막 커밋 $days일 전"
+          if [ "$days" -ge 50 ]; then
+            git config user.name "keepalive-bot"
+            git config user.email "keepalive-bot@users.noreply.github.com"
+            git commit --allow-empty -m "keepalive: 예약 실행 유지"
+            git push
+          fi
