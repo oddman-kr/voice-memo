@@ -379,7 +379,8 @@ public class MainActivity extends Activity {
         UiBus.listener = this::refresh;
         if (!Prefs.key(this).isEmpty()) {
             for (Db.Memo m : Db.get(this).memos())
-                if ("pending".equals(m.status) || "nokey".equals(m.status) || "waiting".equals(m.status)) Classifier.enqueue(this, m.id);
+                if ("pending".equals(m.status) || "nokey".equals(m.status) || "waiting".equals(m.status)
+                        || Classifier.retryable(m)) Classifier.enqueue(this, m.id);
         }
         Ads.init(this);
         MemoWidget.updateAll(this);
@@ -1675,7 +1676,8 @@ public class MainActivity extends Activity {
 
         // 이용권
         box.addView(fieldLabel("정리 이용권"));
-        String est = Entitlement.unlimited(this) ? "테스트 모드: 제한 없이 정리"
+        String est = Entitlement.ownKey(this) ? "내 API 키로 정리 · 광고·횟수 제한 없음"
+                : Entitlement.unlimited(this) ? "테스트 모드: 제한 없이 정리"
                 : Entitlement.subscribed(this) ? "구독 중"
                 : Entitlement.passActive(this) ? new SimpleDateFormat("M월 d일 a h시", Locale.KOREAN).format(new Date(Entitlement.passUntil(this))) + "까지 사용 가능"
                 : "무료 정리 " + Entitlement.freeLeft(this) + "회 남음";

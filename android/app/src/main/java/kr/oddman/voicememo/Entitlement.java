@@ -31,7 +31,10 @@ public class Entitlement {
     public static boolean subscribed(Context c) { return sp(c).getBoolean("subscribed", false); }
 
     /** 테스트용: 제한 없이 쓰기 (설정에서 켬) */
-    public static boolean unlimited(Context c) { return sp(c).getBoolean("unlimited", false); }
+    /** 내 제미나이 키로 정리하면 비용을 내가 내니까 광고·횟수 제한이 없어요 */
+    public static boolean ownKey(Context c) { return !Prefs.key(c).isEmpty(); }
+
+    public static boolean unlimited(Context c) { return ownKey(c) || sp(c).getBoolean("unlimited", false); }
 
     public static void setUnlimited(Context c, boolean on) { sp(c).edit().putBoolean("unlimited", on).apply(); }
 

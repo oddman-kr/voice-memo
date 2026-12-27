@@ -104,8 +104,7 @@ public class Classifier {
         } catch (java.net.UnknownHostException | java.net.SocketTimeoutException | java.net.ConnectException e) {
             db.setStatus(id, "error", "인터넷 연결을 확인해 주세요");
         } catch (Exception e) {
-            String msg = e.getMessage();
-            db.setStatus(id, "error", msg == null ? e.getClass().getSimpleName() : msg);
+            db.setStatus(id, "error", friendly(e));
         } finally {
             if (!ok) Entitlement.refund(app, reserved);
         }
@@ -130,6 +129,29 @@ public class Classifier {
                 .setAutoCancel(true)
                 .build();
         try { nm.notify(700, nt); } catch (SecurityException ignored) { }
+    }
+
+    /** 실패 이유를 알아듣기 쉬운 말로 */
+    static String friendly(Exception e) {
+        String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        String low = msg.toLowerCase(java.util.Locale.ROOT);
+        if (low.contains("api key") || low.contains("api_key") || low.contains("permission_denied"))
+            return "API 키를 확인해 주세요";
+        if (low.contains("429") || low.contains("resource_exhausted") || low.contains("quota"))
+            return "AI 사용량이 잠깐 몰렸어요. 앱을 다시 열면 다시 정리해요";
+        if (low.contains("503") || low.contains("500") || low.contains("unavailable") || low.contains("overloaded") || low.contains("internal"))
+            return "AI 서버가 잠깐 바빴어요. 앱을 다시 열면 다시 정리해요";
+        if (low.contains("timeout") || low.contains("timed out") || low.contains("unable to resolve") || low.contains("failed to connect"))
+            return "인터넷 연결을 확인해 주세요";
+        return msg;
+    }
+
+    /** 인터넷 끊김·AI 서버 혼잡처럼 잠깐의 실패면 앱을 열 때 다시 시도해요 (최근 3일 것만) */
+    public static boolean retryable(Db.Memo m) {
+        if (!"error".equals(m.status)) return false;
+        if (System.currentTimeMillis() - m.created > 3 * 86_400_000L) return false;
+        String e = m.error == null ? "" : m.error;
+        return !(e.contains("파일이 없") || e.contains("비어 있") || e.contains("API 키") || e.contains("API key") || e.contains("API_KEY"));
     }
 
     /** 대기 중인 녹음을 모두 다시 정리 시도 */
