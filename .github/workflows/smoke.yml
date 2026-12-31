@@ -215,10 +215,20 @@ jobs:
           sleep 1
           echo "tapped-check preview: $(adb shell dumpsys audio | grep -E 'USAGE_ALARM' | grep -i started | head -1 | tr -d '\r\n')"
           adb exec-out screencap -p > shots/34_alarm_days.png
+          python3 tap.py "멈추기"
+          vol() { adb shell cmd media_session volume --stream 4 --get | grep -o "volume is.*" | tr -d '\r\n'; }
+          echo "tapped-check vol before: $(vol)"
+          adb shell input tap 950 1073
+          sleep 1
+          echo "tapped-check vol playing: $(vol)"
+          adb exec-out screencap -p > shots/34b_volume.png
+          sleep 7
+          echo "tapped-check vol after: $(vol)"
           adb shell input swipe 540 1900 540 300 300
           sleep 1
           python3 tap.py "저장"
           shot 35_alarm_days_home
+          echo "tapped-check days prefs: $(adb shell cat /data/data/$P/shared_prefs/alarms.xml | tr -d '\r\n' | head -c 600)"
           python3 tap.py "알람 지우기"
           sleep 1
           python3 tap.py "지우기"

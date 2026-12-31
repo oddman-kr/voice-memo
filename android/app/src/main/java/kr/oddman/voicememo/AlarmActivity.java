@@ -65,6 +65,7 @@ public class AlarmActivity extends Activity {
         t.setText(Alarms.time(System.currentTimeMillis()));
         t.setTextColor(0xFFFFFFFF);
         t.setTextSize(56);
+        t.setGravity(Gravity.CENTER);
         t.setTypeface(bold);
         t.setPadding(0, (int) (24 * d), 0, 0);
         root.addView(t);
