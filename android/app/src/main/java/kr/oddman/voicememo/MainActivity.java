@@ -2038,7 +2038,10 @@ public class MainActivity extends Activity {
         labels.add(it.done ? "다시 남은 것으로" : "완료로 표시"); colors.add(T1);
         acts.add(() -> toggleDone(it));
         if (!it.done) for (QuickAct q : quickActs(it)) { labels.add(q.label); colors.add(T1); acts.add(q.run); }
-        if (src != null) {
+        if (src != null && src.typed()) {
+            labels.add("원래 메모 보기"); colors.add(T1);
+            acts.add(() -> memoSheet(src));
+        } else if (src != null) {
             labels.add(playingMemo == src.id ? "듣기 멈추기" : "원래 녹음 듣기"); colors.add(T1);
             acts.add(() -> togglePlay(src));
         }
@@ -2204,7 +2207,7 @@ public class MainActivity extends Activity {
         TextView save = button("저장", true);
         save.setOnClickListener(v -> {
             String s = e.getText().toString().trim();
-            if (!s.isEmpty()) Db.get(this).editItem(it.id, s);
+            if (!s.isEmpty() && !s.equals(it.text)) Ops.update(this, it, null, s); // 캘린더 일정 이름도 같이
             ref[0].dismiss();
             refresh();
         });

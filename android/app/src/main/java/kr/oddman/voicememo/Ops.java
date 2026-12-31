@@ -24,6 +24,16 @@ public class Ops {
                 db.setEventId(it.id, 0);
             }
         }
+        if (!done && it.repeat != null) {
+            // 되돌리기: 완료할 때 만들어 둔 다음 번 항목을 지우고 캘린더 일정도 돌려받아요 (두 개로 남지 않게)
+            String next = Recur.next(it.due, it.repeat);
+            for (Db.Item n : db.itemsOfMemo(it.memoId)) {
+                if (n.id <= it.id || n.done || !it.repeat.equals(n.repeat) || !it.text.equals(n.text) || next == null || !next.equals(n.due)) continue;
+                if (n.eventId > 0) db.setEventId(it.id, n.eventId);
+                db.deleteItem(n.id);
+                break;
+            }
+        }
         db.setDone(it.id, done);
         Places.refreshSoon(c);
     }
