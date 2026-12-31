@@ -37,6 +37,7 @@ public class AlarmService extends Service {
         }
         ringing = id;
         h.removeCallbacksAndMessages(null);
+        AlarmActivity.switchTo(id);
         if (before != 0 && before != id) Alarms.again(this, before); // 울리는 중에 다른 알람: 앞 것은 잠시 뒤 다시
         if (wake == null) {
             wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "eumme:alarm");

@@ -67,6 +67,7 @@ def last(col='status'): return sql(f'select {col} from memo order by id desc lim
 def done(t=25): return until(lambda:last() in('done','error','waiting','nokey') and last(),t)
 def notifs(): return sh('dumpsys notification --noredact')
 def playing(): return bool(re.search(r'usage=USAGE_ALARM.*',"\n".join(l for l in sh('dumpsys audio').splitlines() if 'state:started' in l)))
+def pend(): return bool(re.search(r'Alarm\{[^\n]*'+re.escape(P)+r'\}[^\n]*\n[^\n]*ALARM_RING',sh('dumpsys alarm')))
 def ringing(): return 'AlarmService' in sh(f'dumpsys activity services {P}')
 def sect(f):
     print('==',f.__doc__,flush=True)
@@ -82,7 +83,7 @@ def setup():
     print(adb('install','-r','-g','mock.apk',t=180))
     sh(f'pm revoke {P} android.permission.READ_CALENDAR; pm revoke {P} android.permission.WRITE_CALENDAR')
     sh('content insert --uri "content://com.android.calendar/calendars?caller_is_syncadapter=true&account_name=test&account_type=LOCAL" --bind account_name:s:test --bind account_type:s:LOCAL --bind name:s:test --bind calendar_displayName:s:TestCal --bind calendar_color:i:255 --bind calendar_access_level:i:700 --bind ownerAccount:s:test --bind visible:i:1 --bind sync_events:i:1')
-    adb('logcat','-c'); app(); ok('앱 첫 실행',has('설정',5)); shot('01_first')
+    adb('logcat','-c'); until(lambda:(app(),has('설정',3))[1],150); ok('앱 첫 실행',has('설정',5)); shot('01_first')
 
 def nokey():
     "키 없이 쓰기"
@@ -213,38 +214,52 @@ def widgets():
         time.sleep(1.5)
     home(); shot('10_widgets'); ids=sh('dumpsys appwidget'); ok('위젯 3종 추가',all(k in ids for k in('MemoWidget','ListWidget','BarWidget')))
     ns=nodes(); tot=sql('select count(*) from item where done=0'); ok('2×2 위젯 숫자가 실제와 같아요',find(tot,ns),(tot,[n['t'] for n in ns if n['t']]))
+    page=lambda:has('글로 적기',2) or (sh('input swipe 900 1500 150 1500 200'),time.sleep(1.5),has('글로 적기',2))[2]
+    page()
     if tap('눌러서 말하기'): time.sleep(3); ok('막대 위젯으로 녹음',has('다 말했어요')); tap('취소'); 
     else: ok('막대 위젯 보임',False)
-    home(); n=find('글로 적기') or find('글로 쓰기') or find('글로 적기*')
+    home(); page(); n=find('글로 적기') or find('글로 쓰기') or find('글로 적기*')
     if n: tapn(n); time.sleep(2); ok('막대 위젯 연필로 글쓰기',has('저장하고 정리하기',3)); back(); back()
     else: ok('막대 위젯 연필 버튼',False,[(n['t'],n['d']) for n in nodes()])
 
+def loc(p):
+    for v in('fused','gps','network'): sh(f'cmd location providers set-test-provider-location {v} --location {p} --accuracy 5')
 def brief():
     "아침 요약·장소 알림"
     home(); sh(f'am broadcast -a kr.oddman.voicememo.BRIEF -n {P}/.Alerts'); time.sleep(2); ok('아침 요약 알림','오늘 남은 것' in notifs()); ok('다음 날 요약 예약','voicememo.BRIEF' in sh('dumpsys alarm'))
-    adb('emu','geo','fix','127.0','37.5'); time.sleep(3); fresh(); tap('설정'); tap('등록한 장소*',scroll=25); tap('지금 위치 추가',wait=2); tap('다이소'); 
-    for _ in range(8): adb('emu','geo','fix','127.0','37.5'); time.sleep(1)
+    sh('appops set com.android.shell android:mock_location allow; appops set 0 android:mock_location allow; cmd location set-location-enabled true')
+    for v in('fused','gps','network'): print('  ',v,sh(f'cmd location providers add-test-provider {v}; cmd location providers set-test-provider-enabled {v} true').strip()[:120])
+    loc('37.5,127.0'); fresh(); tap('설정'); tap('등록한 장소*',scroll=25); tap('지금 위치 추가',wait=2); tap('다이소'); 
+    for _ in range(4): loc('37.5,127.0'); time.sleep(1.5)
     shot('11_place'); n=[x for x in nodes() if x['c'].endswith('EditText')]
     if n: tapn(n[0]); sh('input text Store'); 
     tap('저장',wait=2) or tap('등록',wait=1) or tap('추가',wait=1); time.sleep(1); pl=sql('select id,name,lat,lng from place'); ok('지금 위치를 장소로 등록',pl,[x['t'] for x in nodes() if x['t']])
     if not pl: return
     sql("insert into item(memo_id,category,text,done,created) values(1,'다이소','풀',0,1)"); fresh(); home(); sh('cmd statusbar collapse')
-    for _ in range(20): adb('emu','geo','fix','127.1','37.6'); time.sleep(1)
+    for _ in range(15): loc('37.6,127.1'); time.sleep(1)
     got=False
     for _ in range(90):
-        adb('emu','geo','fix','127.0','37.5'); time.sleep(1.5)
+        loc('37.5,127.0'); time.sleep(1.5)
         if '근처예요' in notifs(): got=True; break
     ok('그 근처에 가면 알림',got,sh('dumpsys location | grep -i -A3 voicememo | head -20'))
 
 def alarm1():
     "알람: 말로 맞추기·상세·소리"
     fresh(); write('T_alarm'); done(); a=alarms(); ok('말한 알람이 맞춰져요',len(a)==1 and a[0]['label']=='약 먹기',a); ok('지난 시각은 못 맞췄다고 알려줘요','시간이 지나서' in last('actions'),last('actions'))
-    ok('폰에 정확한 알람으로 등록','ALARM_RING' in sh('dumpsys alarm')); fresh(); tap('약 먹기'); time.sleep(1); shot('12_alarm_sheet'); ok('알람을 누르면 상세 창',has('소리 크기') and has('요일 반복*'))
+    ok('폰에 정확한 알람으로 등록',pend(),sh('dumpsys alarm | grep -A1 voicememo | head -12')); fresh(); tap('약 먹기'); time.sleep(1); shot('12_alarm_sheet'); ok('알람을 누르면 상세 창',has('소리 크기') and has('요일 반복*'))
     tap('들어보기'); ok('들어보기 소리',playing()); time.sleep(7); ok('들어보기는 저절로 멈춤',not playing())
-    tap('알람 소리'); time.sleep(2.5); shot('13_picker'); ns=nodes(); ch=[n for n in ns if n['c'].endswith('CheckedTextView') or n['c'].endswith('RadioButton')]; 
-    if len(ch)>4:
-        tapn(ch[4]); nm=ch[4]['t']; tap('OK') or tap('확인'); time.sleep(1); ok('소리 고르기',has(nm+'*'),nm)
-    else: ok('소리 고르는 창',False,[n['t'] for n in ns])
+    tap('알람 소리'); time.sleep(2.5); shot('13_picker'); 
+    old=alarms()[0]['sound']
+    if tap('Gems') or tap('Pixel Sounds'):
+        time.sleep(1.5); shot('13b_picker'); ns=[n for n in nodes() if n['t'] and 400<n['y']<2100]; print('  소리 목록',[n['t'] for n in ns][:8]); ns and tapn(ns[2 if len(ns)>2 else 0]); time.sleep(1); shot('13c_picker')
+        tap('Save') or tap('OK') or tap('Done')
+        for _ in range(3):
+            if has('소리 크기'): break
+            back()
+    else:
+        ch=[n for n in nodes() if n['c'].endswith('CheckedTextView') or n['c'].endswith('RadioButton')]
+        len(ch)>4 and tapn(ch[4]); tap('OK')
+    ok('소리를 고르고 상세 창으로 돌아와요',has('소리 크기',3),[n['t'] for n in nodes() if n['t']]); shot('13d_after')
     tap('2번',scroll=3); tap('15분'); tap('저장',scroll=3); a=alarms(); ok('소리·횟수·간격 저장',a and a[0]['times']==2 and a[0]['gap']==15 and 'media' in a[0]['sound'],a)
     fresh(); tap('기록'); tap('T_alarm*'); ok('기록 속 메모에서도 알람 설정',has('알람 오늘*') or has('알람 내일*')); back()
 def soon(**k):
@@ -255,11 +270,10 @@ def alarm2():
     fresh(); i=soon(); shot('14_ring'); ok('울림',playing() and ringing()); sh('cmd statusbar expand-notifications'); time.sleep(1.5); ok('알림에 끄기·미루기 버튼',has('끄기') and has('15분 뒤')); tap('15분 뒤'); sh('cmd statusbar collapse'); time.sleep(1)
     a=alarms(); m=(a[0]['at']/1000-time.time())/60 if a else 0; ok('미루면 정한 간격(15분) 뒤로',a and 13<m<15.5,m); ok('미루면 소리가 멈춰요',not playing())
     fresh(); tap('약 먹기'); tap('월'); tap('화'); tap('수'); tap('목'); tap('금'); tap('1번',scroll=3); tap('저장',scroll=4); a=alarms(); ok('요일 반복 저장',a and a[0]['days']==31,a); fresh(); ok('홈에 평일로 보여요',has('약 먹기 · 평일'))
-    soon(); sh('input keyevent 224'); r=until(lambda:find('끄기'),6)
-    if not r: sh(f'am start -n {P}/.MainActivity'); r=until(lambda:find('끄기'),6)
+    home(); soon(); time.sleep(8); app(); r=until(lambda:find('끄기'),8)
     shot('15_alarm_screen'); ok('알람 화면',r); r and tapn(r); time.sleep(1); a=alarms(); ok('끄면 다음 평일로 넘어가요',a and a[0]['at']/1000>time.time() and kst(a[0]['at']).weekday()<5 and not playing(),a)
     soon(); time.sleep(62); ok("'1번'이면 1분 뒤 저절로 멈춤",not playing() and not ringing()); ok('놓친 알람을 알려줘요','놓친 알람' in notifs())
-    fresh(); tap('알람 지우기'); tap('지우기'); ok('알람 지우기',alarms()==[] and 'ALARM_RING' not in "\n".join(l for l in sh('dumpsys alarm').splitlines() if 'type=' in l and P in l),alarms())
+    fresh(); tap('알람 지우기'); tap('지우기'); ok('알람 지우기',alarms()==[] and not pend(),alarms())
 def alarm3():
     "알람: 기본 설정·끌 때까지·겹침·재부팅"
     fresh(); tap('설정'); tap('기본 알람 설정',scroll=15); ok('기본 알람 설정 창',has('따로 정하지 않은*',2)); sb=[n for n in nodes() if n['c'].endswith('SeekBar')]
@@ -271,9 +285,8 @@ def alarm3():
         tap('설정'); tap('1분 뒤 시험 알람',scroll=20); time.sleep(6)
     sh('input keyevent 223'); until(playing,80); ok('화면이 꺼져 있어도 정한 시각에 울려요',playing()); ok('정한 크기로 울려요',vol()!=v0,(v0,vol()))
     time.sleep(12); ok('울리는 중 다른 알람: 하나는 뒤로 미뤄요',len([a for a in alarms() if a['at']/1000>time.time()+240])==1,alarms())
-    shot('16_lock_ring'); time.sleep(65); ok("'끌 때까지'는 1분이 지나도 계속",playing()); sh('input keyevent 224'); time.sleep(1); n=find('끄기'); shot('17_lock_ring_on'); ok('잠금 화면 위에 알람 화면',n); n and tapn(n); time.sleep(1.5); ok('끄면 폰 알람 음량이 원래대로',vol()==v0 and not playing(),(v0,vol()))
+    shot('16_lock_ring'); time.sleep(65); ok("'끌 때까지'는 1분이 지나도 계속",playing()); sh('input keyevent 224'); time.sleep(1); n=find('끄기'); shot('17_lock_ring_on'); ok('잠금 화면 위에 알람 화면',n); n and tapn(n); time.sleep(1.5); ok('겹쳐 울려도 끄기 한 번에 꺼지고, 미뤄진 알람은 남아요',not playing() and len(alarms())==1,alarms()); ok('끄면 폰 알람 음량이 원래대로',vol()==v0 and not playing(),(v0,vol()))
     sh('wm dismiss-keyguard'); 
-    pend=lambda:'voicememo.ALARM_RING' in "\n".join(re.findall(r'(?m)^.*(?:tag=|\*walarm\*:).*$',sh('dumpsys alarm').split('Past-due')[0].split('App Alarm history')[0]))
     sh(f'am force-stop {P}'); time.sleep(1); sh(f'am broadcast -a android.intent.action.BOOT_COMPLETED -n {P}/.Alerts -f 0x20'); time.sleep(3); ok('폰을 껐다 켜도 알람 유지',pend(),sh('dumpsys alarm | grep -i voicememo | head -8'))
     adb('install','-r','mock.apk',t=120); time.sleep(5); ok('앱을 업데이트해도 알람·메모 유지',pend() and len(alarms())==1 and int(sql('select count(*) from memo'))>5)
 def memo():

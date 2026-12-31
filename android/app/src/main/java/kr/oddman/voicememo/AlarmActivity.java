@@ -21,6 +21,13 @@ public class AlarmActivity extends Activity {
         if (a != null && a.id == id) a.runOnUiThread(a::finish);
     }
 
+    /** 화면이 떠 있는 채로 다른 알람이 울리면 그 알람으로 바꿔요. 안 그러면 '끄기'가 앞 알람만 꺼요 */
+    static void switchTo(long id) {
+        AlarmActivity a = open == null ? null : open.get();
+        if (a == null || a.id == id || a.isFinishing() || a.isDestroyed()) return;
+        a.runOnUiThread(() -> { a.setIntent(Alarms.screen(a, id)); a.build(); });
+    }
+
     @Override
     protected void onNewIntent(android.content.Intent i) {
         super.onNewIntent(i);
