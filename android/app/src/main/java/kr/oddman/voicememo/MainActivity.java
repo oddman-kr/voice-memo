@@ -525,7 +525,7 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(WHITE);
-        float r = count >= 0 ? dp(24) : 0;
+        float r = count >= 0 ? dp(34) : 0;
         bg.setCornerRadii(new float[]{0, 0, 0, 0, r, r, r, r});
         box.setBackground(bg);
 
@@ -540,23 +540,23 @@ public class MainActivity extends Activity {
         btns.addView(gap, lp(dp(8), 1));
         btns.addView(headButton(R.drawable.ic_settings, "설정", this::openSettings));
         FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.TOP);
-        bl.topMargin = dp(20); bl.rightMargin = dp(16);
+        bl.topMargin = dp(24); bl.rightMargin = dp(16);
         f.addView(btns, bl);
-        put(f, fixed(new SimpleDateFormat("M월 d일 EEEE", Locale.KOREAN).format(new Date()), 15, SUB, 1), -2, -2, 22, count >= 0 ? 20 : 34);
+        put(f, fixed(new SimpleDateFormat("M월 d일 EEEE", Locale.KOREAN).format(new Date()), 15, SUB, 1), -2, -2, 22, 34);
 
         if (count >= 0) {
-            LinearLayout one = new LinearLayout(this);
-            one.setGravity(Gravity.CENTER_VERTICAL);
-            TextView n = fixed("남은 것 " + count + "개", 29, INK, 3);
-            n.setLetterSpacing(-0.03f);
-            one.addView(n);
+            put(f, fixed("남은 것", 28, INK, 3), -2, -2, 22, 66);
+            TextView n = fixed(count + "개", count > 99 ? 48 : count > 9 ? 58 : 72, INK, 3);
+            n.setLetterSpacing(-0.04f);
+            put(f, n, -2, -2, 20, count > 9 ? 116 : 106);
             ImageView face = new ImageView(this);
             face.setImageResource(R.drawable.art_face);
-            LinearLayout.LayoutParams fl = lp(dp(46), dp(46));
-            fl.leftMargin = dp(6);
-            one.addView(face, fl);
-            put(f, one, -2, dp(48), 20, 40);
-            box.addView(f, lp(-1, dp(98)));
+            int size = urgent != null ? 190 : 164;
+            FrameLayout.LayoutParams fl = new FrameLayout.LayoutParams(dp(size), dp(size), Gravity.END | Gravity.TOP);
+            fl.topMargin = dp(urgent != null ? 82 : 62);
+            fl.rightMargin = dp(urgent != null ? 14 : 20);
+            f.addView(face, fl);
+            box.addView(f, lp(-1, dp(urgent != null ? 214 : 226)));
         } else {
             TextView t = fixed(title, title.length() > 7 ? 32 : 44, INK, 3);
             t.setLetterSpacing(-0.03f);
