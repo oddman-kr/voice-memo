@@ -436,6 +436,7 @@ public class MainActivity extends Activity {
 
         if (Prefs.key(this).isEmpty()) list.addView(keyBanner());
         addRunningNotice();
+        addAlarmCards();
         addAccessCards();
         addPeopleChips();
 
@@ -503,6 +504,42 @@ public class MainActivity extends Activity {
     }
 
     /** 정리 대기 카드, 이용권 상태, 무료 남은 횟수 */
+    /** 말로 맞춘 알람: 예정된 것을 보여주고 지울 수 있게 */
+    private void addAlarmCards() {
+        List<Alarms.Alarm> als = Alarms.upcoming(this);
+        if (als.isEmpty()) return;
+        LinearLayout g = group();
+        for (int i = 0; i < als.size(); i++) {
+            Alarms.Alarm a = als.get(i);
+            if (i > 0) g.addView(divider(60));
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(14), dp(12), dp(8), dp(12));
+            row.addView(iconBox(R.drawable.ic_bell, 0xFFD99A00, 0xFFFFF6E0, 34, 18, 10));
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setPadding(dp(12), 0, 0, 0);
+            col.addView(tv(Alarms.when(a.at), 16, T1, 2));
+            if (!a.label.isEmpty()) {
+                TextView lt = tv(a.label, 13, T3, 0);
+                lt.setPadding(0, dp(3), 0, 0);
+                col.addView(lt);
+            }
+            row.addView(col, weight());
+            View x = iconBox(R.drawable.ic_close, T3, WHITE, 36, 18, -1);
+            x.setContentDescription("알람 지우기");
+            x.setOnClickListener(v -> confirm("이 알람을 지울까요?", Alarms.when(a.at) + (a.label.isEmpty() ? "" : " · " + a.label), "지우기", () -> {
+                Alarms.cancel(this, a.id);
+                refresh();
+            }));
+            row.addView(x);
+            g.addView(row);
+        }
+        LinearLayout.LayoutParams l = lp(-1, -2);
+        l.bottomMargin = dp(12);
+        list.addView(g, l);
+    }
+
     private void addAccessCards() {
         int waiting = waitingCount();
         if (waiting > 0) {
@@ -1360,6 +1397,7 @@ public class MainActivity extends Activity {
             confirm(m.typed() ? "이 메모를 지울까요?" : "이 녹음을 지울까요?", (m.typed() ? "메모" : "녹음") + "와 여기서 나온 항목, 캘린더 일정이 모두 지워져요.", "삭제", () -> {
                 if (playingMemo == m.id) stopPlayer();
                 for (Db.Item it : Db.get(this).itemsOfMemo(m.id)) Cal.deleteEvent(this, it.eventId);
+                Alarms.cancelForMemo(this, m.id);
                 Db.get(this).deleteMemo(m.id);
                 refresh();
             });

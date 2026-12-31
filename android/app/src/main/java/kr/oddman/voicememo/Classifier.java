@@ -92,6 +92,17 @@ public class Classifier {
             }
 
             for (Db.Item old : db.itemsOfMemo(id)) Cal.deleteEvent(app, old.eventId);
+            Alarms.cancelForMemo(app, id); // 다시 정리할 때 겹치지 않게
+            for (String[] al : r.alarms) {
+                long at = Alarms.parse(al[0]);
+                String what = al[1].isEmpty() ? "" : " · " + al[1];
+                if (at > System.currentTimeMillis() + 30_000) {
+                    Alarms.add(app, at, al[1], id);
+                    line(done, "알람", Alarms.when(at) + what);
+                } else if (at > 0) {
+                    line(done, "알람", "시간이 지나서 못 맞췄어요 (" + Alarms.when(at) + ")" + what);
+                }
+            }
             db.setResult(id, r.transcript, r.title, r.summary, done.length() == 0 ? null : done.toString(), r.items);
             if (Cal.active(app)) {
                 for (Db.Item it : r.items) {
