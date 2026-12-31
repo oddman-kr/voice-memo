@@ -18,6 +18,7 @@ public class Ops {
                 n.person = it.person;
                 n.repeat = it.repeat;
                 n.place = it.place;
+                n.note = it.note;
                 n.eventId = it.eventId;
                 n.created = System.currentTimeMillis();
                 db.insertItem(n);

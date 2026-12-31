@@ -20,18 +20,19 @@ public class Db extends SQLiteOpenHelper {
         return inst;
     }
 
-    private Db(Context c) { super(c, "memo.db", null, 3); }
+    private Db(Context c) { super(c, "memo.db", null, 4); }
 
     @Override
     public void onCreate(SQLiteDatabase d) {
         d.execSQL("CREATE TABLE memo(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, created INTEGER, duration INTEGER, transcript TEXT, status TEXT, error TEXT, kind TEXT DEFAULT 'memo', title TEXT, summary TEXT, actions TEXT)");
-        d.execSQL("CREATE TABLE item(id INTEGER PRIMARY KEY AUTOINCREMENT, memo_id INTEGER, category TEXT, text TEXT, due TEXT, amount TEXT, person TEXT, done INTEGER DEFAULT 0, created INTEGER, event_id INTEGER DEFAULT 0, repeat TEXT, place TEXT)");
+        d.execSQL("CREATE TABLE item(id INTEGER PRIMARY KEY AUTOINCREMENT, memo_id INTEGER, category TEXT, text TEXT, due TEXT, amount TEXT, person TEXT, done INTEGER DEFAULT 0, created INTEGER, event_id INTEGER DEFAULT 0, repeat TEXT, place TEXT, note TEXT)");
         d.execSQL("CREATE TABLE place(id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT, name TEXT, lat REAL, lng REAL)");
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase d, int o, int n) {
         if (o < 2) d.execSQL("ALTER TABLE item ADD COLUMN event_id INTEGER DEFAULT 0");
+        if (o < 4) d.execSQL("ALTER TABLE item ADD COLUMN note TEXT"); // 항목마다 적는 자세한 내용
         if (o < 3) {
             d.execSQL("ALTER TABLE memo ADD COLUMN kind TEXT DEFAULT 'memo'");
             d.execSQL("ALTER TABLE memo ADD COLUMN title TEXT");
@@ -54,7 +55,7 @@ public class Db extends SQLiteOpenHelper {
 
     public static class Item {
         public long id, memoId, created, eventId;
-        public String category, text, due, amount, person, repeat, place;
+        public String category, text, due, amount, person, repeat, place, note;
         public boolean done;
     }
 
@@ -120,12 +121,32 @@ public class Db extends SQLiteOpenHelper {
         SQLiteDatabase d = getWritableDatabase();
         d.beginTransaction();
         try {
+            // 다시 정리해도 사용자가 적은 내용과 완료 표시는 지키기: 같은 항목은 이어 쓰고, 적은 게 있으면 남겨요
+            List<Item> old = itemQuery("SELECT * FROM item WHERE memo_id=? ORDER BY done, id", a(id));
             d.delete("item", "memo_id=?", a(id));
             long now = System.currentTimeMillis();
             for (Item it : items) {
                 it.memoId = id;
                 it.created = now;
-                it.id = d.insert("item", null, itemValues(it));
+                Item same = null;
+                for (Item o : old) if (o.text.equals(it.text)) { same = o; break; }
+                ContentValues v;
+                if (same != null) {
+                    old.remove(same);
+                    it.note = same.note;
+                    it.done = same.done;
+                    v = itemValues(it);
+                    v.put("id", same.id);
+                } else v = itemValues(it);
+                it.id = d.insert("item", null, v);
+            }
+            for (Item o : old) {
+                if (o.note == null || o.note.trim().isEmpty()) continue;
+                o.eventId = 0;
+                ContentValues v = itemValues(o);
+                v.put("id", o.id);
+                d.insert("item", null, v);
+                items.add(o);
             }
             ContentValues m = new ContentValues();
             m.put("transcript", transcript);
@@ -154,6 +175,7 @@ public class Db extends SQLiteOpenHelper {
         v.put("event_id", it.eventId);
         v.put("repeat", it.repeat);
         v.put("place", it.place);
+        v.put("note", it.note);
         return v;
     }
 
@@ -193,6 +215,7 @@ public class Db extends SQLiteOpenHelper {
         i.eventId = lng(c, "event_id");
         i.repeat = str(c, "repeat");
         i.place = str(c, "place");
+        i.note = str(c, "note");
         if (i.category == null) i.category = Prefs.OTHER;
         if (i.text == null) i.text = "";
         return i;
@@ -293,6 +316,12 @@ public class Db extends SQLiteOpenHelper {
     public void editItem(long id, String text) {
         ContentValues v = new ContentValues();
         v.put("text", text);
+        upd(id, v);
+    }
+
+    public void setNote(long id, String note) {
+        ContentValues v = new ContentValues();
+        if (note == null || note.trim().isEmpty()) v.putNull("note"); else v.put("note", note);
         upd(id, v);
     }
 

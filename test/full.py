@@ -118,22 +118,27 @@ def check():
     ok('반복 항목 보임',n)
     if not n: return
     def menu(): tapn(find('분리수거'))
-    menu(); shot('03_item_menu'); tap('완료로 표시'); time.sleep(.5)
+    menu(); tap('더보기',wait=2); shot('03_item_menu'); tap('완료로 표시'); time.sleep(.5)
     q="select count(*) from item where text='분리수거' and done=0"
     ok('반복 항목을 끝내면 다음 주 것이 생겨요',sql('select count(*) from item where text=\'분리수거\'')=='2' and sql(q)=='1',sql("select id,due,done from item where text='분리수거'"))
     tap('되돌리기'); ok('반복 항목을 되돌리면 하나만 남아요',sql("select count(*) from item where text='분리수거'")=='1',sql("select id,due,done from item where text='분리수거'"))
 
 def itemmenu():
     "항목 메뉴"
-    def menu(t):
+    def menu(t,stay=False):
         fresh()
         for _ in range(4):
             n=find(t)
-            if n and n['y']<2000: tapn(n); return True
+            if n and n['y']<2000: tapn(n); return True if stay else tap('더보기',wait=2)
             sh('input swipe 540 1600 540 1100 400'); time.sleep(.6)
     menu('수세미'); ok('글 메모에서 나온 항목은 원래 메모 보기',has('원래 메모 보기')); tap('원래 메모 보기'); ok('원래 메모가 열려요',has('글로 쓴 메모',2)); back()
     menu('수세미'); tap('다른 곳으로 옮기기'); tap('쿠팡'); ok('다른 분류로 옮기기',sql("select category from item where text='수세미'")=='쿠팡')
-    menu('수세미'); ok('쿠팡 항목엔 쿠팡 찾기 버튼',has('쿠팡에서 찾기')); tap('내용 고치기'); time.sleep(1); sh('input text ZZ'); tap('저장'); ok('내용 고치기',sql("select count(*) from item where text='수세미ZZ'")=='1',sql('select text from item'))
+    menu('수세미'); ok('쿠팡 항목엔 쿠팡 찾기 버튼',has('쿠팡에서 찾기')); tap('열어서 적기'); time.sleep(1); e=[x for x in nodes() if x['c'].endswith('EditText')]; tapn(dict(x=e[0]['b'][2]-20,y=e[0]['y'])); sh('input keyevent 123'); sh('input text ZZ'); hide()
+    e=[x for x in nodes() if x['c'].endswith('EditText')]; tapn(e[1]); sh('input text line1'); sh('input keyevent 66'); sh('input text line2'); time.sleep(1); shot('03b_note'); q="select note from item where text='수세미ZZ'"; ok('적는 대로 자동 저장',sql(q)=='line1\nline2',sql(q))
+    hide(); back(); shot('03c_note_list'); ok('목록에 적은 내용 첫 줄',has('line1')); ok('제목 고치기',sql("select count(*) from item where text='수세미ZZ'")=='1',sql('select text from item'))
+    menu('수세미ZZ',True); ok('다시 열어도 그대로',has('line1*',2)); e=[x for x in nodes() if x['c'].endswith('EditText')]; tapn(e[1]); sh('input keyevent 123'); sh('input text END'); home(); time.sleep(1); ok('적다가 홈으로 나가도 저장','END' in sql(q),sql(q))
+    fresh(); tap('기록'); tap('T_items*'); tap('다시 정리',scroll=3); time.sleep(1); done(); ok('다시 정리해도 적은 내용은 남아요','END' in sql(q),sql('select text,note from item')); ok('다시 정리해도 완료 표시는 남아요',sql("select done from item where text='건전지 AA 4개'")=='1')
+    sql("delete from item where text in('휴지','수세미')")
     menu('수세미ZZ'); tap('삭제'); ok('항목 삭제',sql("select count(*) from item where text like '수세미%'")=='0')
 
 def cal():
@@ -147,9 +152,9 @@ def cal():
     ok('반복 일정은 매주로','FREQ=WEEKLY' in ev(),ev())
     fresh(); n=find('정형외과 예약')
     if n:
-        tapn(n); ok('장소 있는 항목엔 지도 버튼',has('지도')); tap('내용 고치기'); time.sleep(1); sh('input text QQ'); tap('저장'); time.sleep(1)
+        ok('지도 버튼은 없어요',not has('지도')); tapn(n); time.sleep(1); e=[x for x in nodes() if x['c'].endswith('EditText')]; tapn(dict(x=e[0]['b'][2]-20,y=e[0]['y'])); sh('input keyevent 123'); sh('input text QQ'); hide(); tap('뒤로'); time.sleep(1)
         ok('고치면 캘린더 제목도 바뀌어요','정형외과 예약QQ' in ev(),ev())
-        fresh(); tapn(find('정형외과 예약QQ')); tap('삭제'); time.sleep(1)
+        fresh(); tapn(find('정형외과 예약QQ')); tap('더보기',wait=2); tap('삭제'); time.sleep(1)
         live=[l for l in ev().splitlines() if '정형외과' in l and 'deleted=0' in l]; ok('항목을 지우면 일정도 지워져요',not live,ev())
     else: ok('정형외과 항목 보임',False)
 

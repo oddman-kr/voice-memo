@@ -341,6 +341,8 @@ public class MainActivity extends Activity {
         setContentView(frame);
         lightBars();
         handleIntent(getIntent());
+        long nid = b == null ? 0 : b.getLong("note", 0);
+        if (nid > 0) frame.post(() -> { if (!isFinishing()) noteScreen(nid); });
     }
 
     @SuppressWarnings("deprecation")
@@ -416,6 +418,7 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(out);
         out.putInt("screen", screen);
         out.putString("cat", catName);
+        out.putLong("note", noteId);
     }
 
     @Override
@@ -452,6 +455,7 @@ public class MainActivity extends Activity {
         UiBus.listener = null;
         stopPlayer();
         stopPreview();
+        if (noteSave != null) noteSave.run();
     }
 
     private void refresh() {
@@ -562,7 +566,7 @@ public class MainActivity extends Activity {
             w.setPadding(0, dp(6), 0, 0);
             col.addView(w);
             c.addView(col, weight());
-            c.setOnClickListener(v -> itemMenu(urgent));
+            c.setOnClickListener(v -> noteScreen(urgent.id));
             LinearLayout.LayoutParams cl = lp(-1, -2);
             cl.leftMargin = dp(16); cl.rightMargin = dp(16); cl.bottomMargin = dp(24);
             box.addView(c, cl);
@@ -1398,13 +1402,11 @@ public class MainActivity extends Activity {
         List<QuickAct> out = new ArrayList<>();
         if (Prefs.isRole(this, it.category, "coupang")) out.add(new QuickAct("쿠팡에서 찾기", R.drawable.ic_search, () -> openCoupang(it.text)));
         if (Prefs.isRole(this, it.category, "money")) out.add(new QuickAct("송금하기", R.drawable.ic_send, () -> sendMoney(it)));
-        Matcher m = PHONE.matcher(it.text + " " + (it.place == null ? "" : it.place));
+        Matcher m = PHONE.matcher(it.text);
         if (m.find()) {
             String num = m.group();
             out.add(new QuickAct("전화", R.drawable.ic_phone, () -> safeStart(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + num)))));
         }
-        if (it.place != null) out.add(new QuickAct("지도", R.drawable.ic_place, () ->
-                safeStart(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(it.place))))));
         return out;
     }
 
@@ -1497,6 +1499,15 @@ public class MainActivity extends Activity {
             r.setBackground(round(cc[1], 14));
         }
 
+        String pv = notePreview(it.note);
+        if (pv != null) {
+            TextView nt = tv(pv, 15, it.done ? T4 : SUB, 0);
+            nt.setSingleLine(true);
+            nt.setEllipsize(TextUtils.TruncateAt.END);
+            nt.setPadding(0, dp(5), 0, 0);
+            col.addView(nt);
+        }
+
         String metaText = null;
         int metaColor = T3;
         boolean strong = false;
@@ -1566,7 +1577,8 @@ public class MainActivity extends Activity {
             a.setPadding(dp(12), 0, 0, 0);
             r.addView(a);
         }
-        r.setOnClickListener(v -> itemMenu(it));
+        r.setOnClickListener(v -> noteScreen(it.id));
+        r.setOnLongClickListener(v -> { itemMenu(it); return true; });
         return r;
     }
 
@@ -1990,6 +2002,7 @@ public class MainActivity extends Activity {
                 tt.setPadding(dp(10), 0, 0, 0);
                 row.addView(tt, weight());
                 row.addView(tv(it.category, 13, T3, 1));
+                row.setOnClickListener(v -> { aref[0].dismiss(); noteScreen(it.id); });
                 box.addView(row);
             }
         }
@@ -2070,8 +2083,8 @@ public class MainActivity extends Activity {
             for (int i = 0; i < arr.length; i++) { icons[i] = catIcon(arr[i]); cols[i] = catColors(arr[i])[0]; }
             sheetMenu("어디로 옮길까요?", arr, cols, icons, w -> { Db.get(this).moveItem(it.id, arr[w]); refresh(); });
         });
-        labels.add("내용 고치기"); colors.add(T1);
-        acts.add(() -> editItem(it));
+        labels.add("열어서 적기"); colors.add(T1);
+        acts.add(() -> noteScreen(it.id));
         labels.add("삭제"); colors.add(RED);
         acts.add(() -> {
             Ops.delete(this, it);
@@ -2193,29 +2206,177 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private void editItem(Db.Item it) {
+    // ---------- 항목 한 개를 메모처럼 열어 적기 ----------
+
+    private long noteId = 0;
+    /** 열려 있는 메모를 지금 저장 (앱을 나가거나 닫을 때) */
+    private Runnable noteSave, noteClose;
+    private Dialog noteDialog;
+
+    /** 목록에 보이는 첫 줄 */
+    private static String notePreview(String note) {
+        if (note == null) return null;
+        for (String l : note.split("\n")) if (!l.trim().isEmpty()) return l.trim();
+        return null;
+    }
+
+    private EditText noteField(String value, String hint, float sp, Typeface f) {
+        EditText e = new EditText(this);
+        e.setText(value);
+        e.setHint(hint);
+        e.setTextSize(sp);
+        e.setTypeface(f);
+        e.setTextColor(INK);
+        e.setHintTextColor(0xFF7A808C);
+        e.setBackground(null);
+        e.setPadding(0, 0, 0, 0);
+        e.setLineSpacing(dp(5), 1f);
+        e.setGravity(Gravity.TOP | Gravity.START);
+        return e;
+    }
+
+    @SuppressWarnings("deprecation")
+    private void noteScreen(long id) {
+        Db.Item it = Db.get(this).item(id);
+        if (it == null) { refresh(); return; }
+        if (noteId != 0) return; // 두 번 눌러도 하나만
+        noteId = id;
+        int[] cc = catColors(it.category);
+
+        Dialog d = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(WHITE);
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(8), dp(6), dp(8), dp(6));
+        View back = iconBox(R.drawable.ic_back, INK, WHITE, 48, 24, -1);
+        back.setContentDescription("뒤로");
+        back.setOnClickListener(v -> d.dismiss());
+        bar.addView(back);
+        bar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        TextView fin = tv(it.done ? "다시 남은 것으로" : "완료하기", 16, INK, 3);
+        fin.setGravity(Gravity.CENTER);
+        fin.setPadding(dp(18), 0, dp(18), 0);
+        fin.setBackground(round(it.done ? BG : PINK, 14));
+        bar.addView(fin, lp(-2, dp(44)));
+        View more = iconBox(R.drawable.ic_more, INK, WHITE, 48, 24, -1);
+        more.setContentDescription("더보기");
+        LinearLayout.LayoutParams ml = lp(dp(48), dp(48));
+        ml.leftMargin = dp(4);
+        bar.addView(more, ml);
+        root.addView(bar);
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(tv("내용 고치기", 20, T1, 3));
-        EditText e = input(it.text, "");
-        e.setSelection(e.getText().length());
-        LinearLayout.LayoutParams el = lp(-1, -2);
-        el.topMargin = dp(18);
-        el.bottomMargin = dp(18);
-        box.addView(e, el);
-        final Dialog[] ref = new Dialog[1];
-        TextView save = button("저장", true);
-        save.setOnClickListener(v -> {
-            String s = e.getText().toString().trim();
-            if (!s.isEmpty() && !s.equals(it.text)) Ops.update(this, it, null, s); // 캘린더 일정 이름도 같이
-            ref[0].dismiss();
-            refresh();
+        box.setPadding(dp(22), dp(12), dp(22), dp(28));
+
+        LinearLayout tags = new LinearLayout(this);
+        tags.setGravity(Gravity.CENTER_VERTICAL);
+        TextView ct = tv(it.category, 14, cc[0], 2);
+        ct.setBackground(round(cc[1], 10));
+        ct.setPadding(dp(12), dp(8), dp(12), dp(8));
+        tags.addView(ct);
+        StringBuilder info = new StringBuilder();
+        if (it.due != null) info.append((String) dueLabel(it.due)[0]);
+        if (it.repeat != null) info.append(info.length() > 0 ? " · " : "").append(Recur.label(it.repeat)).append(" 반복");
+        if (it.amount != null) info.append(info.length() > 0 ? " · " : "").append(it.amount);
+        TextView inf = tv(info.toString(), 14, SUB, 1);
+        inf.setSingleLine(true);
+        inf.setEllipsize(TextUtils.TruncateAt.END);
+        inf.setPadding(dp(10), 0, 0, 0);
+        tags.addView(inf, weight());
+        box.addView(tags);
+
+        EditText title = noteField(it.text, "제목", 25, fB);
+        title.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        title.setTypeface(fB);
+        LinearLayout.LayoutParams tl = lp(-1, -2);
+        tl.topMargin = dp(18);
+        box.addView(title, tl);
+
+        EditText body = noteField(it.note == null ? "" : it.note, "자세한 내용을 적어 보세요", 18, fR);
+        body.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        body.setTypeface(fR);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, 0, 1);
+        bl.topMargin = dp(16);
+        body.setMinHeight(dp(240));
+        box.addView(body, bl);
+
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true); // 빈 곳을 눌러도 바로 적을 수 있게
+        sv.addView(box);
+        root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        Db.Memo src = Db.get(this).memo(it.memoId);
+        TextView foot = tv((src == null ? "" : when(src.created) + " 메모 · ") + "적는 대로 저장돼요", 13, SUB, 0);
+        foot.setGravity(Gravity.CENTER);
+        foot.setPadding(dp(22), dp(10), dp(22), dp(14));
+        root.addView(foot);
+
+        final String[] saved = {it.text, it.note == null ? "" : it.note};
+        final String first = it.text;
+        Runnable save = () -> {
+            String t = title.getText().toString().replace('\n', ' ').trim(), n = body.getText().toString();
+            if (!t.isEmpty() && !t.equals(saved[0])) { Db.get(this).editItem(id, t); saved[0] = t; }
+            if (!n.equals(saved[1])) { Db.get(this).setNote(id, n); saved[1] = n; }
+        };
+        noteSave = save;
+        android.text.TextWatcher w = new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) { ui.removeCallbacks(save); ui.postDelayed(save, 500); }
+        };
+        title.addTextChangedListener(w);
+        body.addTextChangedListener(w);
+
+        fin.setOnClickListener(v -> {
+            if (noteClose != null) noteClose.run();
+            d.dismiss();
+            Db.Item now = Db.get(this).item(id);
+            if (now != null) toggleDone(now);
         });
-        box.addView(save, lp(-1, dp(54)));
-        ref[0] = sheet(box);
-        if (ref[0].getWindow() != null)
-            ref[0].getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        e.requestFocus();
+        more.setOnClickListener(v -> {
+            if (noteClose != null) noteClose.run();
+            d.dismiss();
+            Db.Item now = Db.get(this).item(id);
+            if (now != null) itemMenu(now);
+        });
+        d.setOnDismissListener(x -> { if (noteClose != null && noteDialog == d) noteClose.run(); });
+        d.setContentView(root);
+        Window win = d.getWindow();
+        if (win != null) {
+            win.setLayout(-1, -1);
+            win.setStatusBarColor(WHITE);
+            win.setNavigationBarColor(WHITE);
+            win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            if (Build.VERSION.SDK_INT >= 30) {
+                win.setDecorFitsSystemWindows(false);
+                WindowInsetsController c = win.getInsetsController();
+                int f = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                if (c != null) c.setSystemBarsAppearance(f, f);
+                root.setOnApplyWindowInsetsListener((v, in) -> {
+                    android.graphics.Insets s = in.getInsets(android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
+                    v.setPadding(s.left, s.top, s.right, s.bottom);
+                    return in;
+                });
+            } else {
+                win.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            }
+        }
+        noteClose = () -> {
+            ui.removeCallbacks(save);
+            save.run();
+            noteSave = null;
+            noteId = 0;
+            noteClose = null;
+            Db.Item now = Db.get(this).item(id);
+            if (now != null && !now.text.equals(first)) Ops.update(this, now, null, now.text); // 캘린더 일정 이름도 같이
+            refresh();
+        };
+        noteDialog = d;
+        d.show();
     }
 
     // ---------- 설정 ----------

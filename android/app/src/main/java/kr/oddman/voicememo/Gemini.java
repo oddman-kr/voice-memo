@@ -76,7 +76,7 @@ public class Gemini {
                 .append("- 카테고리는 설명에 맞춰 고르고, 설명이 없으면 이름 뜻에 맞게 골라. 어디에도 안 맞으면 '").append(other).append("'.\n")
                 .append("- due: 기한·날짜가 나오면 ").append(src).append("한 시각 기준으로 계산해서 'YYYY-MM-DD' (시간도 있으면 'YYYY-MM-DD HH:mm', 24시간제). 없으면 빈 문자열.\n")
                 .append("- repeat: '매일/매주/매달/매년' 같은 반복이면 daily, weekly, monthly, yearly 중 하나. due에는 다가오는 첫 날짜. 반복이 아니면 빈 문자열.\n")
-                .append("- amount: 금액은 '50,000원'처럼. person: 관련된 사람의 이름이나 호칭(엄마, 팀장님 등). place: 병원·가게·관공서 같은 장소 이름이 나오면 그 이름(예: '정형외과', '주민센터'). 없으면 빈 문자열.\n");
+                .append("- amount: 금액은 '50,000원'처럼. person: 관련된 사람의 이름이나 호칭(엄마, 팀장님 등). place: 찾아갈 수 있게 상호나 지점까지 말한 곳만(예: '서울정형외과 신림점'). '병원', '정형외과'처럼 종류만 말했으면 빈 문자열.\n");
         if (meeting) {
             p.append("회의 규칙:\n")
                     .append("- title: 회의 내용을 나타내는 짧은 제목 (20자 이내).\n")
