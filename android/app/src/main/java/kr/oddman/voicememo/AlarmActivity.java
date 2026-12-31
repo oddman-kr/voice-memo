@@ -46,7 +46,7 @@ public class AlarmActivity extends Activity {
         id = getIntent().getLongExtra("id", 0);
         Alarms.Alarm a = Alarms.find(this, id);
         String label = a == null ? "" : a.label;
-        int gap = a == null ? Alarms.snoozeMin(this) : Alarms.gap(this, a);
+        int mins = a == null ? Alarms.snoozeMin(this) : Alarms.gap(this, a);
 
         float d = getResources().getDisplayMetrics().density;
         Typeface bold = font(R.font.pretendard_bold), med = font(R.font.pretendard_medium);
@@ -81,7 +81,7 @@ public class AlarmActivity extends Activity {
         LinearLayout gap = new LinearLayout(this);
         root.addView(gap, new LinearLayout.LayoutParams(1, 0, 1f));
 
-        TextView snooze = button(gap + "분 뒤에 다시", 0xFF2A2E36, 0xFFFFFFFF, med, d);
+        TextView snooze = button(mins + "분 뒤에 다시", 0xFF2A2E36, 0xFFFFFFFF, med, d);
         snooze.setOnClickListener(v -> { Alarms.snooze(this, id); finish(); });
         root.addView(snooze, lp(d, 0));
 
