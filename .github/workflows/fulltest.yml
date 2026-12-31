@@ -2,6 +2,8 @@ name: 전체 점검
 
 on:
   workflow_dispatch:
+    inputs:
+      api: { description: "안드로이드 API", default: "[34, 36]", type: string }
 
 permissions:
   contents: write
@@ -13,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [34, 36]
+        api: ${{ fromJSON(inputs.api) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

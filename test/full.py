@@ -47,7 +47,8 @@ def has(w,wait=0):
     return False
 def back(): sh('input keyevent 4'); time.sleep(.7)
 def hide():
-    if 'mInputShown=true' in sh('dumpsys input_method'): back()
+    # API 34 가상 폰은 화면 키보드가 안 떠서, 뒤로 가기를 누르면 창이 닫혀요
+    if sh('getprop ro.build.version.sdk').strip()!='34' and 'mInputShown=true' in sh('dumpsys input_method'): back()
 def home(): sh('input keyevent 3'); time.sleep(1)
 def app(extra=''): sh(f'am start -W -n {P}/.MainActivity {extra}'); time.sleep(1.5)
 def fresh(extra=''): sh(f'am force-stop {P}'); app(extra)
