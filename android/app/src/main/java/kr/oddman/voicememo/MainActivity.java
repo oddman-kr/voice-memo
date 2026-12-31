@@ -824,9 +824,11 @@ public class MainActivity extends Activity {
             ref[0].dismiss();
             Uri me = Uri.parse("package:" + getPackageName());
             try {
-                startActivity(overlay && Build.VERSION.SDK_INT >= 34
+                // 따로 열어야 음메를 다시 눌렀을 때 설정 화면이 아니라 음메가 보여요
+                startActivity((overlay && Build.VERSION.SDK_INT >= 34
                         ? new Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, me)
-                        : new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, me));
+                        : new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, me))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_HISTORY));
             } catch (Exception e) {
                 safeStart(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me));
             }

@@ -36,7 +36,7 @@ def tapn(n): sh(f"input tap {n['x']} {n['y']}"); time.sleep(.9)
 def tap(w,scroll=0,last=False,wait=0):
     for k in range(max(scroll,wait)+1):
         n=find(w,last=last)
-        if n and not (scroll and n['y']>2230): tapn(n); return True
+        if n and not (scroll and n['y']>2300): tapn(n); return True
         if scroll: sh('input swipe 540 1600 540 1000 500')
         time.sleep(.6)
     print('  · 못 찾음:',w); return False
