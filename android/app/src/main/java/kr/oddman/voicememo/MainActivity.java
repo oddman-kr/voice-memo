@@ -52,6 +52,13 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     static final int REQ_ALARM_SOUND = 731;
+    private FrameLayout frame;
+    // 체크: 첫 번째 누름은 '완료할까요?' 표시, 두 번째에 완료 (실수 방지)
+    private long pendingId = -1;
+    private boolean pendingFresh = false;
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable pendingClear = () -> { pendingId = -1; refresh(); };
+    private View snack;
     static final int HOME = 0, CAT = 1, HIST = 2, PERSON = 3;
     static final int REQ_CAL = 7, REQ_LOC = 8, REQ_BG = 9;
     static final Pattern PHONE = Pattern.compile("0\\d{1,2}-?\\d{3,4}-?\\d{4}");
@@ -254,7 +261,7 @@ public class MainActivity extends Activity {
         w.setStatusBarColor(BG);
         w.setNavigationBarColor(WHITE);
 
-        FrameLayout frame = new FrameLayout(this);
+        frame = new FrameLayout(this);
         frame.setBackgroundColor(BG);
         frame.setFitsSystemWindows(true);
 
@@ -969,8 +976,22 @@ public class MainActivity extends Activity {
         r.setPadding(dp(16), dp(12), dp(16), dp(12));
         r.setMinimumHeight(dp(56));
 
+        boolean pending = !it.done && pendingId == it.id;
         FrameLayout check = new FrameLayout(this);
-        if (it.done) {
+        if (pending) {
+            GradientDrawable pg = oval(cc[1]);
+            pg.setStroke(dp(2), cc[0]);
+            check.setBackground(pg);
+            ImageView iv = new ImageView(this);
+            iv.setImageResource(R.drawable.ic_check);
+            iv.setColorFilter(cc[0]);
+            check.addView(iv, new FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER));
+            if (pendingFresh) {
+                pendingFresh = false;
+                check.setScaleX(0.5f); check.setScaleY(0.5f);
+                check.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(new android.view.animation.OvershootInterpolator(3f)).start();
+            }
+        } else if (it.done) {
             check.setBackground(oval(cc[0]));
             ImageView iv = new ImageView(this);
             iv.setImageResource(R.drawable.ic_check);
@@ -982,8 +1003,8 @@ public class MainActivity extends Activity {
         }
         FrameLayout hit = new FrameLayout(this);
         hit.addView(check, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
-        hit.setOnClickListener(v -> toggleDone(it));
-        hit.setContentDescription(it.done ? "완료 취소" : "완료");
+        hit.setOnClickListener(v -> onCheck(it, r, check, v));
+        hit.setContentDescription(it.done ? "완료 취소" : pending ? "한 번 더 누르면 완료" : "완료");
         LinearLayout.LayoutParams hl = lp(dp(30), dp(36));
         hl.leftMargin = -dp(3);
         hl.rightMargin = dp(11);
@@ -995,6 +1016,12 @@ public class MainActivity extends Activity {
         t.setLineSpacing(dp(3), 1f);
         if (it.done) t.setPaintFlags(t.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
         col.addView(t);
+        if (pending) {
+            TextView hint = tv("한 번 더 누르면 완료돼요", 14, cc[0], 2);
+            hint.setPadding(0, dp(5), 0, 0);
+            col.addView(hint);
+            r.setBackground(round(cc[1], 14));
+        }
 
         String metaText = null;
         int metaColor = T3;
@@ -1073,8 +1100,84 @@ public class MainActivity extends Activity {
     }
 
     private void toggleDone(Db.Item it) {
-        Ops.setDone(this, it, !it.done);
-        refresh();
+        if (it.done) { Ops.setDone(this, it, false); refresh(); showSnack(it, false); }
+        else { Ops.setDone(this, it, true); refresh(); showSnack(it, true); }
+    }
+
+    private boolean twoTap() { return getSharedPreferences("ui", MODE_PRIVATE).getBoolean("twoTap", true); }
+
+    /** 체크 동그라미를 눌렀을 때 */
+    private void onCheck(Db.Item it, View row, View check, View tapped) {
+        ui.removeCallbacks(pendingClear);
+        if (it.done) {
+            pendingId = -1;
+            Ops.setDone(this, it, false);
+            refresh();
+            showSnack(it, false);
+            return;
+        }
+        if (twoTap() && pendingId != it.id) {
+            pendingId = it.id;
+            pendingFresh = true;
+            tapped.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            refresh();
+            ui.postDelayed(pendingClear, 4000); // 4초 안에 다시 안 누르면 원래대로
+            return;
+        }
+        pendingId = -1;
+        tapped.performHapticFeedback(android.os.Build.VERSION.SDK_INT >= 30
+                ? android.view.HapticFeedbackConstants.CONFIRM : android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+        boolean calm = android.provider.Settings.Global.getFloat(getContentResolver(), android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f;
+        Runnable finish = () -> { Ops.setDone(this, it, true); refresh(); showSnack(it, true); };
+        if (calm) { finish.run(); return; }
+        check.animate().scaleX(1.25f).scaleY(1.25f).setDuration(120).withEndAction(() ->
+                check.animate().scaleX(1f).scaleY(1f).setDuration(120).start()).start();
+        row.animate().alpha(0f).translationX(dp(48)).setStartDelay(180).setDuration(260)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator()).withEndAction(finish).start();
+    }
+
+    /** 아래에 뜨는 결과 알림: 어디로 옮겨졌는지 + 되돌리기 */
+    private void showSnack(Db.Item it, boolean done) {
+        if (snack != null) frame.removeView(snack);
+        LinearLayout s = new LinearLayout(this);
+        s.setGravity(Gravity.CENTER_VERTICAL);
+        s.setBackground(round(0xF0191F28, 18));
+        s.setPadding(dp(16), dp(14), dp(10), dp(14));
+        s.setElevation(dp(8));
+        int[] cc = catColors(it.category);
+        View ic = iconBox(done ? R.drawable.ic_check : R.drawable.ic_refresh, WHITE, done ? cc[0] : 0xFF4E5968, 32, 16, -1);
+        s.addView(ic);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(12), 0, dp(8), 0);
+        String name = it.text.length() > 14 ? it.text.substring(0, 14) + "…" : it.text;
+        col.addView(tv(done ? "'" + name + "' 완료!" : "'" + name + "' 다시 남은 것으로", 16, WHITE, 2));
+        TextView sub = tv(done ? it.category + " › 완료한 것으로 옮겼어요" : it.category + " 목록으로 돌아왔어요", 14, 0xFFB0B8C1, 0);
+        sub.setPadding(0, dp(3), 0, 0);
+        col.addView(sub);
+        s.addView(col, weight());
+        final LinearLayout self = s;
+        Runnable hide = () -> {
+            if (snack != self) return;
+            self.animate().alpha(0f).translationY(dp(20)).setDuration(200).withEndAction(() -> { frame.removeView(self); if (snack == self) snack = null; }).start();
+        };
+        if (done) {
+            TextView undo = tv("되돌리기", 15, 0xFF7FB6FF, 3);
+            undo.setPadding(dp(10), dp(10), dp(8), dp(10));
+            undo.setOnClickListener(v -> { Ops.setDone(this, it, false); refresh(); hide.run(); Toast.makeText(this, "되돌렸어요", Toast.LENGTH_SHORT).show(); });
+            s.addView(undo);
+            TextView see = tv("보기", 15, WHITE, 3);
+            see.setPadding(dp(8), dp(10), dp(8), dp(10));
+            see.setOnClickListener(v -> { hide.run(); go(CAT, it.category); });
+            s.addView(see);
+        }
+        FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        l.leftMargin = dp(14); l.rightMargin = dp(14); l.bottomMargin = dp(104);
+        frame.addView(s, l);
+        snack = s;
+        s.setTranslationY(dp(30)); s.setAlpha(0f);
+        s.animate().translationY(0).alpha(1f).setDuration(260).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        ui.postDelayed(hide, 5000);
     }
 
     // ---------- 카테고리 상세 ----------
@@ -1672,6 +1775,15 @@ public class MainActivity extends Activity {
             });
             box.addView(pick);
         }
+
+        // 체크 방식
+        box.addView(fieldLabel("완료 체크"));
+        LinearLayout cr2 = settingRow("두 번 눌러서 완료", twoTap() ? "실수로 눌러도 바로 사라지지 않아요" : "한 번 누르면 바로 완료돼요");
+        Switch csw = new Switch(this);
+        csw.setChecked(twoTap());
+        cr2.addView(csw);
+        csw.setOnCheckedChangeListener((b, on) -> { getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("twoTap", on).apply(); ref[0].dismiss(); openSettings(); });
+        box.addView(cr2);
 
         // 말로 맞춘 알람
         box.addView(fieldLabel("알람 (\"2시간 뒤 알람 맞춰줘\"처럼 말하면 맞춰져요)"));
