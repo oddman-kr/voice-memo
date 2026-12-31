@@ -49,6 +49,13 @@ public class AlarmActivity extends Activity {
         build();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        long now = id;
+        getWindow().getDecorView().postDelayed(() -> AlarmService.calm(this, now), 400);
+    }
+
     private void build() {
         id = getIntent().getLongExtra("id", 0);
         Alarms.Alarm a = Alarms.find(this, id);
@@ -62,7 +69,7 @@ public class AlarmActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setBackgroundColor(0xFF15171C);
-        root.setPadding((int) (28 * d), (int) (120 * d), (int) (28 * d), (int) (56 * d));
+        root.setPadding((int) (28 * d), (int) (96 * d), (int) (28 * d), (int) (44 * d));
 
         ImageView cow = new ImageView(this);
         cow.setImageResource(R.drawable.ic_cow);
@@ -71,7 +78,7 @@ public class AlarmActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(Alarms.time(System.currentTimeMillis()));
         t.setTextColor(0xFFFFFFFF);
-        t.setTextSize(56);
+        t.setTextSize(60);
         t.setGravity(Gravity.CENTER);
         t.setTypeface(bold);
         t.setPadding(0, (int) (24 * d), 0, 0);
@@ -80,7 +87,7 @@ public class AlarmActivity extends Activity {
         TextView l = new TextView(this);
         l.setText(label.isEmpty() ? "음메 알람" : label);
         l.setTextColor(0xFFB0B8C1);
-        l.setTextSize(20);
+        l.setTextSize(24);
         l.setTypeface(med);
         l.setGravity(Gravity.CENTER);
         l.setPadding(0, (int) (10 * d), 0, 0);
@@ -89,13 +96,31 @@ public class AlarmActivity extends Activity {
         LinearLayout gap = new LinearLayout(this);
         root.addView(gap, new LinearLayout.LayoutParams(1, 0, 1f));
 
-        TextView snooze = button(mins + "분 뒤에 다시", 0xFF2A2E36, 0xFFFFFFFF, med, d);
-        snooze.setOnClickListener(v -> { Alarms.snooze(this, id); finish(); });
-        root.addView(snooze, lp(d, 0));
+        int times = a == null ? Alarms.defTimes(this) : Alarms.times(this, a), n = a == null ? 1 : a.round + 1;
+        TextView info = new TextView(this);
+        info.setText(times == 0 ? "'끄기'를 누를 때까지 울려요"
+                : n < times ? "그냥 두면 " + mins + "분 뒤에 다시 울려요 (" + times + "번 중 " + n + "번째)"
+                : "마지막 알람이에요. 1분 뒤 저절로 멈춰요");
+        info.setTextColor(0xFFB0B8C1);
+        info.setTextSize(16);
+        info.setTypeface(med);
+        info.setGravity(Gravity.CENTER);
+        info.setPadding(0, 0, 0, (int) (18 * d));
+        root.addView(info);
 
-        TextView off = button("끄기", 0xFFFFFFFF, 0xFF15171C, bold, d);
+        TextView off = button("알람 끄기", 0xFFFFB3C1, 0xFF1E1E24, bold, d);
+        off.setTextSize(26);
         off.setOnClickListener(v -> { Alarms.off(this, id); finish(); });
-        root.addView(off, lp(d, 12));
+        LinearLayout.LayoutParams ol = lp(d, 0);
+        ol.height = (int) (92 * d);
+        root.addView(off, ol);
+
+        TextView snooze = button(mins + "분 뒤에 다시 울리기", 0xFF343944, 0xFFFFFFFF, bold, d);
+        snooze.setTextSize(20);
+        snooze.setOnClickListener(v -> { Alarms.snooze(this, id); finish(); });
+        LinearLayout.LayoutParams zl = lp(d, 14);
+        zl.height = (int) (72 * d);
+        root.addView(snooze, zl);
 
         setContentView(root);
     }

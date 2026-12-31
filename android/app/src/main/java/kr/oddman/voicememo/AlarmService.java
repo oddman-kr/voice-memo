@@ -36,6 +36,8 @@ public class AlarmService extends Service {
             return START_NOT_STICKY;
         }
         ringing = id;
+        // 폰을 쓰는 중이면 시스템은 작은 알림만 띄워요. 끄는 법을 바로 알 수 있게 알람 화면을 직접 열어요
+        try { startActivity(Alarms.screen(this, id)); } catch (Exception ignored) { }
         h.removeCallbacksAndMessages(null);
         AlarmActivity.switchTo(id);
         if (before != 0 && before != id) Alarms.again(this, before); // 울리는 중에 다른 알람: 앞 것은 잠시 뒤 다시
@@ -48,6 +50,16 @@ public class AlarmService extends Service {
         final long rid = id;
         if (Alarms.times(this, a) > 0) h.postDelayed(() -> Alarms.timedOut(this, rid), RING_MS);
         return START_REDELIVER_INTENT;
+    }
+
+    static void calm(android.content.Context c, long id) {
+        if (ringing != id) return;
+        Alarms.Alarm a = Alarms.find(c, id);
+        if (a == null) a = Alarms.blank(id);
+        try {
+            c.getSystemService(android.app.NotificationManager.class)
+                    .notify(Alarms.notifId(id), Alarms.ringNotification(c, a, Alarms.calmChannel(c)));
+        } catch (Exception ignored) { }
     }
 
     @Override

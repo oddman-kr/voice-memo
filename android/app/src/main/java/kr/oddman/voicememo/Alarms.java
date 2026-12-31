@@ -56,13 +56,13 @@ public class Alarms {
     public static boolean vibrate(Context c) { return sp(c).getBoolean("vibrate", true); }
     public static void setVibrate(Context c, boolean on) { sp(c).edit().putBoolean("vibrate", on).apply(); }
 
-    public static int snoozeMin(Context c) { return sp(c).getInt("snooze", 10); }
+    public static int snoozeMin(Context c) { return sp(c).getInt("snooze", 5); }
     public static void setSnoozeMin(Context c, int m) { sp(c).edit().putInt("snooze", m).apply(); }
 
     /** 알람을 따로 안 정했을 때의 크기(%). 0이면 폰 알람 음량 그대로 */
-    public static int defVol(Context c) { return sp(c).getInt("vol", 0); }
+    public static int defVol(Context c) { return sp(c).getInt("vol", 100); }
     /** 울리는 횟수. 0이면 끌 때까지 계속 */
-    public static int defTimes(Context c) { return sp(c).getInt("times", 0); }
+    public static int defTimes(Context c) { return sp(c).getInt("times", 3); }
     public static void setDefaults(Context c, Alarm a) {
         setSound(c, a.sound.isEmpty() ? null : Uri.parse(a.sound));
         sp(c).edit().putBoolean("vibrate", a.vib != 0).putInt("snooze", a.gap).putInt("vol", a.vol).putInt("times", a.times).apply();
@@ -305,6 +305,21 @@ public class Alarms {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
     }
 
+    /** 폰을 쓰는 중에도 알람 화면이 바로 뜰 수 있는지 */
+    static boolean canPopUp(Context c) { return android.provider.Settings.canDrawOverlays(c) && fullScreenOk(c); }
+
+    static boolean fullScreenOk(Context c) {
+        return Build.VERSION.SDK_INT < 34 || c.getSystemService(NotificationManager.class).canUseFullScreenIntent();
+    }
+
+    /** 알람 화면이 떠 있을 땐 위에 겹치는 알림 팝업을 내려요 */
+    static String calmChannel(Context c) {
+        NotificationChannel ch = new NotificationChannel("ring_calm", "알람 울림 (화면이 떠 있을 때)", NotificationManager.IMPORTANCE_LOW);
+        ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        c.getSystemService(NotificationManager.class).createNotificationChannel(ch);
+        return "ring_calm";
+    }
+
     static Notification ringNotification(Context c, Alarm a, String chId) {
         long id = a.id;
         PendingIntent fullPi = PendingIntent.getActivity(c, notifId(id), screen(c, id), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -315,14 +330,14 @@ public class Alarms {
         return new Notification.Builder(c, chId)
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(a.label.isEmpty() ? "음메 알람" : a.label)
-                .setContentText(time(System.currentTimeMillis()) + " 알람이에요")
+                .setContentText("여기를 누르면 끄거나 미룰 수 있어요")
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setFullScreenIntent(fullPi, true)
                 .setContentIntent(fullPi)
                 .setDeleteIntent(off)
                 .setOngoing(true)
-                .addAction(new Notification.Action.Builder(null, gap(c, a) + "분 뒤", snooze).build())
+                .addAction(new Notification.Action.Builder(null, gap(c, a) + "분 뒤 다시", snooze).build())
                 .addAction(new Notification.Action.Builder(null, "끄기", off).build())
                 .build();
     }

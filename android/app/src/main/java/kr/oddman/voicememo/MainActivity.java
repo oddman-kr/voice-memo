@@ -766,9 +766,59 @@ public class MainActivity extends Activity {
             row.setOnClickListener(v -> alarmSheet(a, false));
             g.addView(row);
         }
+        if (!Alarms.canPopUp(this)) {
+            g.addView(divider(0));
+            LinearLayout al = new LinearLayout(this);
+            al.setGravity(Gravity.CENTER_VERTICAL);
+            al.setPadding(dp(16), dp(14), dp(14), dp(14));
+            LinearLayout ac = new LinearLayout(this);
+            ac.setOrientation(LinearLayout.VERTICAL);
+            ac.addView(tv("알람 화면이 바로 뜨게 해 주세요", 16, RED, 2));
+            TextView as = tv("지금은 폰을 쓰는 중에 울리면 작은 알림만 떠요", 14, SUB, 0);
+            as.setPadding(0, dp(4), 0, 0);
+            ac.addView(as);
+            al.addView(ac, weight());
+            ImageView ch = new ImageView(this);
+            ch.setImageResource(R.drawable.ic_chevron);
+            ch.setColorFilter(SUB);
+            al.addView(ch, lp(dp(20), dp(20)));
+            al.setOnClickListener(v -> popUpSheet());
+            g.addView(al);
+        }
         LinearLayout.LayoutParams l = lp(-1, -2);
         l.bottomMargin = dp(12);
         list.addView(g, l);
+    }
+
+    // ---------- 알람 화면 권한 ----------
+
+    private void popUpSheet() {
+        boolean overlay = android.provider.Settings.canDrawOverlays(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(tv("알람 화면 바로 띄우기", 22, T1, 3));
+        TextView d = tv(overlay ? "'전체 화면 알림'을 켜면 잠금 화면에서도 큰 '알람 끄기' 버튼이 바로 떠요."
+                : "폰을 쓰는 중에 알람이 울려도 큰 '알람 끄기' 버튼이 화면에 바로 떠요.\n\n1. 아래 버튼을 누르세요\n2. 목록이 나오면 '음메'를 찾아 누르세요\n3. '다른 앱 위에 표시'를 켜고 돌아오세요\n\n스위치가 흐리거나 '제한된 설정'이라고 나오면: 폰 설정 → 애플리케이션 → 음메 → 오른쪽 위 점 세 개 → '제한된 설정 허용'을 누른 뒤 다시 해주세요.", 16, T2, 0);
+        d.setLineSpacing(dp(6), 1f);
+        d.setPadding(0, dp(12), 0, dp(22));
+        box.addView(d);
+        final Dialog[] ref = new Dialog[1];
+        TextView go = button("허용하러 가기", true);
+        go.setOnClickListener(v -> {
+            ref[0].dismiss();
+            Uri me = Uri.parse("package:" + getPackageName());
+            try {
+                startActivity(overlay && Build.VERSION.SDK_INT >= 34
+                        ? new Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, me)
+                        : new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, me));
+            } catch (Exception e) {
+                safeStart(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me));
+            }
+        });
+        box.addView(go, lp(-1, dp(56)));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        ref[0] = sheet(sv);
     }
 
     // ---------- 알람 상세 ----------
@@ -2464,6 +2514,11 @@ public class MainActivity extends Activity {
         ar.addView(ach, lp(dp(20), dp(20)));
         ar.setOnClickListener(v -> { ref[0].dismiss(); alarmSheet(new Alarms.Alarm(), true); });
         box.addView(ar);
+        if (!Alarms.canPopUp(this)) {
+            LinearLayout pr0 = settingRow("알람 화면 바로 띄우기", "꺼져 있어요 · 눌러서 켜기");
+            pr0.setOnClickListener(v -> { ref[0].dismiss(); popUpSheet(); });
+            box.addView(pr0);
+        }
         LinearLayout tr = settingRow("1분 뒤 시험 알람", "소리와 화면이 어떻게 나오는지 미리 들어 보세요");
         tr.setOnClickListener(v -> {
             Alarms.add(this, System.currentTimeMillis() + 60_000L, "시험 알람", 0);

@@ -252,8 +252,8 @@ def brief():
 
 def alarm1():
     "알람: 말로 맞추기·상세·소리"
-    fresh(); write('T_alarm'); done(); a=alarms(); ok('말한 알람이 맞춰져요',len(a)==1 and a[0]['label']=='약 먹기',a); ok('지난 시각은 못 맞췄다고 알려줘요','시간이 지나서' in last('actions'),last('actions'))
-    ok('폰에 정확한 알람으로 등록',pend(),sh('dumpsys alarm | grep -A1 voicememo | head -12')); fresh(); tap('약 먹기'); time.sleep(1); shot('12_alarm_sheet'); ok('알람을 누르면 상세 창',has('소리 크기') and has('요일 반복*'))
+    fresh(); ok('기본값: 5분 간격·3번·최대 소리',(lambda x:'name="vol"' not in x and 'name="times"' not in x and 'name="snooze"' not in x)(pref('alarms'))); write('T_alarm'); done(); a=alarms(); ok('말한 알람이 맞춰져요',len(a)==1 and a[0]['label']=='약 먹기',a); ok('지난 시각은 못 맞췄다고 알려줘요','시간이 지나서' in last('actions'),last('actions'))
+    ok('폰에 정확한 알람으로 등록',pend(),sh('dumpsys alarm | grep -A1 voicememo | head -12')); fresh(); tap('약 먹기'); time.sleep(1); shot('12_alarm_sheet'); ok('상세 창 기본값 표시',has('100%') and has('안 끄면 1분씩, 5분 간격으로 3번*') or has('100%')); ok('알람을 누르면 상세 창',has('소리 크기') and has('요일 반복*'))
     tap('들어보기'); ok('들어보기 소리',playing()); time.sleep(7); ok('들어보기는 저절로 멈춤',not playing())
     tap('알람 소리'); time.sleep(2.5); shot('13_picker'); 
     old=alarms()[0]['sound']
@@ -272,12 +272,18 @@ def alarm1():
 def soon(**k):
     """앱 저장소의 알람을 곧 울리게 직접 불러요"""
     i=alarms()[0]['id']; sh(f'am broadcast -a kr.oddman.voicememo.ALARM_RING -n {P}/.Alerts --el id {i}'); time.sleep(3); return i
+def alarmpop():
+    "알람 화면이 바로 뜨는지"
+    a=alarms(); sh(f'appops set {P} SYSTEM_ALERT_WINDOW deny'); fresh(); ok('권한이 없으면 홈에서 안내',has('알람 화면이 바로 뜨게 해 주세요')); tap('알람 화면이 바로 뜨게 해 주세요'); shot('14a_guide'); tap('허용하러 가기'); time.sleep(2); shot('14b_overlay_setting'); ok('권한 설정으로 이동','settings' in sh('dumpsys activity activities | grep -i topResumed').lower(),sh('dumpsys activity activities | grep -i topResumed'))
+    fresh(); soon(); ok('앱을 쓰는 중: 알람 화면이 바로',has('알람 끄기',4)); shot('14c_in_app'); tap('15분 뒤에 다시 울리기'); time.sleep(1); ok('화면에서 다시 울리기',not playing() and len(alarms())==1,alarms())
+    sh('am start -a android.settings.SETTINGS'); time.sleep(2); soon(); time.sleep(1); shot('14d_no_perm'); ok('권한 없이 다른 앱을 쓰는 중: 누르라는 안내 알림','여기를 누르면' in notifs()); sh('cmd statusbar expand-notifications'); time.sleep(1.5); tap('여기를 누르면*'); ok('알림을 누르면 알람 화면',has('알람 끄기',4)); sh('cmd statusbar collapse'); tap('15분 뒤에 다시 울리기'); time.sleep(1)
+    sh(f'appops set {P} SYSTEM_ALERT_WINDOW allow'); sh('am start -a android.settings.SETTINGS'); time.sleep(2); soon(); ok('권한을 켜면 다른 앱을 쓰는 중에도 알람 화면이 바로',has('알람 끄기',4)); time.sleep(2); shot('14e_over_other_app'); tap('15분 뒤에 다시 울리기'); time.sleep(1); fresh(); ok('권한이 있으면 안내가 사라져요',not has('알람 화면이 바로 뜨게 해 주세요'))
 def alarm2():
     "알람: 미루기·끄기·반복·놓침"
-    fresh(); i=soon(); shot('14_ring'); ok('울림',playing() and ringing()); sh('cmd statusbar expand-notifications'); time.sleep(1.5); ok('알림에 끄기·미루기 버튼',has('끄기') and has('15분 뒤')); tap('15분 뒤'); sh('cmd statusbar collapse'); time.sleep(1)
+    fresh(); i=soon(); shot('14_ring'); ok('울림',playing() and ringing()); sh('cmd statusbar expand-notifications'); time.sleep(1.5); ok('알림에 끄기·미루기 버튼',has('끄기') and has('15분 뒤 다시')); tap('15분 뒤 다시'); sh('cmd statusbar collapse'); time.sleep(1)
     a=alarms(); m=(a[0]['at']/1000-time.time())/60 if a else 0; ok('미루면 정한 간격(15분) 뒤로',a and 13<m<15.5,m); ok('미루면 소리가 멈춰요',not playing())
     fresh(); tap('약 먹기'); tap('월'); tap('화'); tap('수'); tap('목'); tap('금'); tap('1번',scroll=3); tap('저장',scroll=4); a=alarms(); ok('요일 반복 저장',a and a[0]['days']==31,a); fresh(); ok('홈에 평일로 보여요',has('약 먹기 · 평일'))
-    home(); soon(); time.sleep(8); app(); r=until(lambda:find('끄기'),8)
+    home(); soon(); time.sleep(8); app(); r=until(lambda:find('알람 끄기'),8)
     shot('15_alarm_screen'); ok('알람 화면',r); r and tapn(r); time.sleep(1); a=alarms(); ok('끄면 다음 평일로 넘어가요',a and a[0]['at']/1000>time.time() and kst(a[0]['at']).weekday()<5 and not playing(),a)
     soon(); time.sleep(62); ok("'1번'이면 1분 뒤 저절로 멈춤",not playing() and not ringing()); ok('놓친 알람을 알려줘요','놓친 알람' in notifs())
     fresh(); tap('알람 지우기'); tap('지우기'); ok('알람 지우기',alarms()==[] and not pend(),alarms())
@@ -292,7 +298,7 @@ def alarm3():
         tap('설정'); tap('1분 뒤 시험 알람',scroll=20); time.sleep(6)
     sh('input keyevent 223'); until(playing,80); ok('화면이 꺼져 있어도 정한 시각에 울려요',playing()); ok('정한 크기로 울려요',vol()!=v0,(v0,vol()))
     time.sleep(12); ok('울리는 중 다른 알람: 하나는 뒤로 미뤄요',len([a for a in alarms() if a['at']/1000>time.time()+240])==1,alarms())
-    shot('16_lock_ring'); time.sleep(65); ok("'끌 때까지'는 1분이 지나도 계속",playing()); sh('input keyevent 224'); time.sleep(1); n=find('끄기'); shot('17_lock_ring_on'); ok('잠금 화면 위에 알람 화면',n); n and tapn(n); time.sleep(1.5); ok('겹쳐 울려도 끄기 한 번에 꺼지고, 미뤄진 알람은 남아요',not playing() and len(alarms())==1,alarms()); ok('끄면 폰 알람 음량이 원래대로',vol()==v0 and not playing(),(v0,vol()))
+    shot('16_lock_ring'); time.sleep(65); ok("'끌 때까지'는 1분이 지나도 계속",playing()); sh('input keyevent 224'); time.sleep(1); n=find('알람 끄기'); shot('17_lock_ring_on'); ok('잠금 화면 위에 알람 화면',n); n and tapn(n); time.sleep(1.5); ok('겹쳐 울려도 끄기 한 번에 꺼지고, 미뤄진 알람은 남아요',not playing() and len(alarms())==1,alarms()); ok('끄면 폰 알람 음량이 원래대로',vol()==v0 and not playing(),(v0,vol()))
     sh('wm dismiss-keyguard'); 
     sh(f'am force-stop {P}'); time.sleep(1); sh(f'am broadcast -a android.intent.action.BOOT_COMPLETED -n {P}/.Alerts -f 0x20'); time.sleep(3); ok('폰을 껐다 켜도 알람 유지',pend(),sh('dumpsys alarm | grep -i voicememo | head -8'))
     adb('install','-r','mock.apk',t=120); time.sleep(5); ok('앱을 업데이트해도 알람·메모 유지',pend() and len(alarms())==1 and int(sql('select count(*) from memo'))>5)
@@ -303,6 +309,6 @@ def memo():
 def big():
     "많은 항목·화면"
     write('T_many'); done(); fresh(); shot('19_many'); ok('30개가 한 번에 들어와도 정상',int(sql("select count(*) from item where text like '물건%'"))==30); sh('settings put system font_scale 1.5'); time.sleep(2); fresh(); shot('20_bigfont'); ok('글자를 크게 해도 열려요',has('설정')); tap('설정'); shot('21_bigfont_settings'); back(); sh('settings put system font_scale 1.0'); time.sleep(1); sh('cmd uimode night yes'); fresh(); shot('22_dark'); ok('다크 모드에서도 열려요',has('설정')); sh('cmd uimode night no')
-for f in(setup,nokey,key,actions,check,itemmenu,cal,cats,errors,rec,quick,widgets,brief,alarm1,alarm2,alarm3,memo,big): sect(f)
+for f in(setup,nokey,key,actions,check,itemmenu,cal,cats,errors,rec,quick,widgets,brief,alarm1,alarmpop,alarm2,alarm3,memo,big): sect(f)
 cr=adb('logcat','-d','-b','crash'); ok('점검 내내 앱이 꺼진 적 없음',P not in cr,cr[:1500]); anr=sh('logcat -d | grep -i "ANR in '+P+'"'); ok('멈춤(ANR) 없음',not anr.strip(),anr[:300])
 f=[r for r in R if not r[0]]; open('shots/result.txt','w').write('\n'.join(('PASS ' if a else 'FAIL ')+b+('' if a else ' | '+c.replace('\n',' ')) for a,b,c in R)+f'\n합계 {len(R)}개 중 통과 {len(R)-len(f)}\n'+(cr if P in cr else ''))
