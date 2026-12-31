@@ -172,6 +172,25 @@ jobs:
           python3 tap.py "끄기" || true
           sleep 1
           adb shell cmd statusbar collapse
+          # 시나리오 3: 항목 체크 (한 번 → 안내, 두 번 → 완료 알림 → 되돌리기)
+          adb shell am force-stop $P
+          cat > seed.sql <<'SQL'
+          INSERT INTO item(memo_id,category,text,done,created) VALUES(1,'다이소','건전지 AA 4개',0,1),(1,'다이소','수세미',0,2),(1,'송금','엄마 5만원 보내기',0,3);
+          SQL
+          adb push seed.sql /data/local/tmp/seed.sql
+          adb shell "sqlite3 /data/data/$P/databases/memo.db < /data/local/tmp/seed.sql"
+          adb shell am start -W -n $P/.MainActivity
+          sleep 2
+          shot 16_items
+          python3 tap.py "완료"
+          adb exec-out screencap -p > shots/16b_check_once.png
+          python3 tap.py "한 번 더 누르면 완료"
+          sleep 1
+          adb exec-out screencap -p > shots/16c_check_twice.png
+          python3 tap.py "되돌리기"
+          sleep 1
+          adb exec-out screencap -p > shots/16d_undo.png
+          adb shell cmd uimode night no
           adb shell input keyevent 3
           sleep 2
           adb shell input swipe 540 1900 540 500 300
