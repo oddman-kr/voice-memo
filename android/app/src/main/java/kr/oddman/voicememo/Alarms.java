@@ -43,9 +43,11 @@ public class Alarms {
         sp(c).edit().putString("sound", u == null ? "" : u.toString()).apply();
     }
 
-    public static String soundName(Context c) {
+    public static String soundName(Context c) { return soundName(c, sound(c)); }
+
+    public static String soundName(Context c, Uri u) {
         try {
-            android.media.Ringtone r = RingtoneManager.getRingtone(c, sound(c));
+            android.media.Ringtone r = RingtoneManager.getRingtone(c, u);
             if (r != null) return r.getTitle(c);
         } catch (Exception ignored) { }
         return "기본 알람 소리";
@@ -57,6 +59,22 @@ public class Alarms {
     public static int snoozeMin(Context c) { return sp(c).getInt("snooze", 10); }
     public static void setSnoozeMin(Context c, int m) { sp(c).edit().putInt("snooze", m).apply(); }
 
+    /** 알람을 따로 안 정했을 때의 크기(%). 0이면 폰 알람 음량 그대로 */
+    public static int defVol(Context c) { return sp(c).getInt("vol", 0); }
+    /** 울리는 횟수. 0이면 끌 때까지 계속 */
+    public static int defTimes(Context c) { return sp(c).getInt("times", 0); }
+    public static void setDefaults(Context c, Alarm a) {
+        setSound(c, a.sound.isEmpty() ? null : Uri.parse(a.sound));
+        sp(c).edit().putBoolean("vibrate", a.vib != 0).putInt("snooze", a.gap).putInt("vol", a.vol).putInt("times", a.times).apply();
+    }
+
+    // 알람마다 정한 값, 없으면 기본값
+    static Uri sound(Context c, Alarm a) { return a.sound == null || a.sound.isEmpty() ? sound(c) : Uri.parse(a.sound); }
+    static int vol(Context c, Alarm a) { return a.vol < 0 ? defVol(c) : a.vol; }
+    static boolean vibrate(Context c, Alarm a) { return a.vib < 0 ? vibrate(c) : a.vib == 1; }
+    static int gap(Context c, Alarm a) { return a.gap <= 0 ? snoozeMin(c) : a.gap; }
+    static int times(Context c, Alarm a) { return a.times < 0 ? defTimes(c) : a.times; }
+
     /** 소리·진동이 바뀌면 알림 채널을 새로 만들어야 해요 (안드로이드는 만든 채널의 소리를 못 바꿔요) */
     static String channelId(Context c) {
         return "alarm_" + Integer.toHexString((sound(c).toString() + vibrate(c)).hashCode());
@@ -64,8 +82,19 @@ public class Alarms {
 
     public static class Alarm {
         public long id, at, memoId;
-        public String label;
+        public String label = "";
+        public String sound = "";
+        /** 음수는 '기본값 따르기' */
+        public int vol = -1, vib = -1, gap = -1, times = -1;
+        /** 반복 요일 비트(월=1, 화=2 … 일=64). 0이면 한 번만 */
+        public int days = 0;
+        /** 요일 반복 알람의 원래 시각(자정부터 분). 미루면 at만 바뀌어요 */
+        public int hm = 0;
+        /** 이번에 몇 번 울렸는지 */
+        public int round = 0;
     }
+
+    static Alarm blank(long id) { Alarm a = new Alarm(); a.id = id; return a; }
 
     private static SharedPreferences sp(Context c) { return c.getSharedPreferences("alarms", Context.MODE_PRIVATE); }
 
@@ -80,6 +109,14 @@ public class Alarms {
                 x.at = o.getLong("at");
                 x.memoId = o.optLong("memo", 0);
                 x.label = o.optString("label", "");
+                x.sound = o.optString("sound", "");
+                x.vol = o.optInt("vol", -1);
+                x.vib = o.optInt("vib", -1);
+                x.gap = o.optInt("gap", -1);
+                x.times = o.optInt("times", -1);
+                x.days = o.optInt("days", 0);
+                x.hm = o.optInt("hm", 0);
+                x.round = o.optInt("round", 0);
                 out.add(x);
             }
         } catch (Exception ignored) { }
@@ -90,7 +127,9 @@ public class Alarms {
     private static synchronized void save(Context c, List<Alarm> l) {
         JSONArray a = new JSONArray();
         try {
-            for (Alarm x : l) a.put(new JSONObject().put("id", x.id).put("at", x.at).put("memo", x.memoId).put("label", x.label));
+            for (Alarm x : l) a.put(new JSONObject().put("id", x.id).put("at", x.at).put("memo", x.memoId).put("label", x.label)
+                    .put("sound", x.sound == null ? "" : x.sound).put("vol", x.vol).put("vib", x.vib).put("gap", x.gap)
+                    .put("times", x.times).put("days", x.days).put("hm", x.hm).put("round", x.round));
         } catch (Exception ignored) { }
         sp(c).edit().putString("list", a.toString()).apply();
     }
@@ -116,13 +155,55 @@ public class Alarms {
         return a;
     }
 
+    /** 상세 창에서 고친 알람 저장 */
+    public static void update(Context c, Alarm a) {
+        List<Alarm> l = list(c);
+        l.removeIf(x -> x.id == a.id);
+        l.add(a);
+        save(c, l);
+        arm(c, a);
+    }
+
+    /** hm(분)에 울릴 다음 시각. days가 0이면 요일 상관없이 가장 가까운 때 */
+    static long nextAt(int hm, int days, long after) {
+        java.util.Calendar k = java.util.Calendar.getInstance();
+        k.setTimeInMillis(after);
+        k.set(java.util.Calendar.HOUR_OF_DAY, hm / 60); k.set(java.util.Calendar.MINUTE, hm % 60);
+        k.set(java.util.Calendar.SECOND, 0); k.set(java.util.Calendar.MILLISECOND, 0);
+        for (int i = 0; i < 9; i++) {
+            int bit = 1 << ((k.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7);
+            if (k.getTimeInMillis() > after && (days == 0 || (days & bit) != 0)) return k.getTimeInMillis();
+            k.add(java.util.Calendar.DATE, 1);
+        }
+        return k.getTimeInMillis();
+    }
+
+    static String daysText(int days) {
+        if (days == 0) return "";
+        if (days == 127) return "매일";
+        if (days == 31) return "평일";
+        if (days == 96) return "주말";
+        StringBuilder sb = new StringBuilder("매주 ");
+        for (int i = 0; i < 7; i++) if ((days & (1 << i)) != 0) {
+            if (sb.length() > 3) sb.append("·");
+            sb.append("월화수목금토일".charAt(i));
+        }
+        return sb.toString();
+    }
+
+    private static void silence(Context c, long id) {
+        if (AlarmService.ringing == id) c.stopService(new Intent(c, AlarmService.class));
+        c.getSystemService(NotificationManager.class).cancel(notifId(id));
+        AlarmActivity.close(id);
+    }
+
     public static void cancel(Context c, long id) {
         List<Alarm> l = list(c);
         l.removeIf(a -> a.id == id);
         save(c, l);
         AlarmManager am = c.getSystemService(AlarmManager.class);
         am.cancel(ringIntent(c, id));
-        c.getSystemService(NotificationManager.class).cancel(notifId(id));
+        silence(c, id);
     }
 
     public static void cancelForMemo(Context c, long memoId) {
@@ -134,6 +215,8 @@ public class Alarms {
         List<Alarm> keep = new ArrayList<>();
         long now = System.currentTimeMillis();
         for (Alarm a : list(c)) {
+            if (a.at <= now && a.id == AlarmService.ringing) { keep.add(a); continue; }
+            if (a.at <= now && a.days != 0) { a.at = nextAt(a.hm, a.days, now); a.round = 0; }
             if (a.at > now) { keep.add(a); arm(c, a); }
         }
         save(c, keep);
@@ -165,7 +248,7 @@ public class Alarms {
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, a.at, pi);
     }
 
-    private static Alarm find(Context c, long id) {
+    static Alarm find(Context c, long id) {
         for (Alarm a : list(c)) if (a.id == id) return a;
         return null;
     }
@@ -187,21 +270,51 @@ public class Alarms {
         return id;
     }
 
-    /** 알람 시각: 계속 울리는 알림 + 잠금 화면 위 알람 화면 */
+    /** 소리는 AlarmService가 내니까 알림 자체는 조용해요 */
+    static String silentChannel(Context c) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        NotificationChannel ch = new NotificationChannel("ring_silent", "알람 울림", NotificationManager.IMPORTANCE_HIGH);
+        ch.setSound(null, null);
+        ch.enableVibration(false);
+        ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        nm.createNotificationChannel(ch);
+        return "ring_silent";
+    }
+
+    /** 알람 시각: 서비스가 소리를 내고 잠금 화면 위에 알람 화면을 띄워요 */
     static void ring(Context c, long id) {
-        Alarm a = find(c, id);
-        String label = a == null || a.label.isEmpty() ? "음메 알람" : a.label;
-        String chId = channel(c);
-        Intent full = new Intent(c, AlarmActivity.class).putExtra("id", id).putExtra("label", label)
+        try {
+            c.getSystemService(android.os.PowerManager.class)
+                    .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "eumme:ring").acquire(10_000L);
+            c.startForegroundService(new Intent(c, AlarmService.class).putExtra("id", id));
+        } catch (Exception e) { // 서비스가 막힌 폰에서도 알람은 꼭 울려야 해요
+            Alarm a = find(c, id);
+            ringByNotification(c, a == null ? blank(id) : a);
+        }
+    }
+
+    /** 예비 방법: 알림이 기본 소리로 계속 울려요 */
+    static void ringByNotification(Context c, Alarm a) {
+        Notification n = ringNotification(c, a, channel(c));
+        n.flags |= Notification.FLAG_INSISTENT;
+        try { c.getSystemService(NotificationManager.class).notify(notifId(a.id), n); } catch (SecurityException ignored) { }
+    }
+
+    static Intent screen(Context c, long id) {
+        return new Intent(c, AlarmActivity.class).putExtra("id", id)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
-        PendingIntent fullPi = PendingIntent.getActivity(c, notifId(id), full, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    static Notification ringNotification(Context c, Alarm a, String chId) {
+        long id = a.id;
+        PendingIntent fullPi = PendingIntent.getActivity(c, notifId(id), screen(c, id), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         PendingIntent off = PendingIntent.getBroadcast(c, notifId(id) + 1,
                 new Intent(c, Alerts.class).setAction(ACT_OFF).putExtra("id", id), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         PendingIntent snooze = PendingIntent.getBroadcast(c, notifId(id) + 2,
                 new Intent(c, Alerts.class).setAction(ACT_SNOOZE).putExtra("id", id), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(c, chId)
+        return new Notification.Builder(c, chId)
                 .setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle(label)
+                .setContentTitle(a.label.isEmpty() ? "음메 알람" : a.label)
                 .setContentText(time(System.currentTimeMillis()) + " 알람이에요")
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -209,28 +322,68 @@ public class Alarms {
                 .setContentIntent(fullPi)
                 .setDeleteIntent(off)
                 .setOngoing(true)
-                .addAction(new Notification.Action.Builder(null, snoozeMin(c) + "분 뒤", snooze).build())
+                .addAction(new Notification.Action.Builder(null, gap(c, a) + "분 뒤", snooze).build())
                 .addAction(new Notification.Action.Builder(null, "끄기", off).build())
                 .build();
-        n.flags |= Notification.FLAG_INSISTENT; // 끌 때까지 계속 울려요
-        try { c.getSystemService(NotificationManager.class).notify(notifId(id), n); } catch (SecurityException ignored) { }
     }
 
+    /** 끄기: 한 번짜리는 지우고, 요일 반복은 다음 날짜로 넘겨요 */
     static void off(Context c, long id) {
+        silence(c, id);
+        Alarm a = find(c, id);
+        if (a != null && a.days != 0) {
+            a.round = 0;
+            a.at = nextAt(a.hm, a.days, System.currentTimeMillis());
+            update(c, a);
+        } else {
+            List<Alarm> l = list(c);
+            l.removeIf(x -> x.id == id);
+            save(c, l);
+        }
+        UiBus.changed();
+    }
+
+    /** 정한 간격 뒤에 다시 울리게 */
+    static void again(Context c, long id) {
+        Alarm a = find(c, id);
+        if (a != null) {
+            a.at = System.currentTimeMillis() + gap(c, a) * 60_000L;
+            update(c, a);
+        }
         c.getSystemService(NotificationManager.class).cancel(notifId(id));
-        List<Alarm> l = list(c);
-        l.removeIf(a -> a.id == id);
-        save(c, l);
         UiBus.changed();
     }
 
     static void snooze(Context c, long id) {
-        Alarm a = find(c, id);
-        String label = a == null ? "" : a.label;
-        long memo = a == null ? 0 : a.memoId;
-        off(c, id);
-        add(c, System.currentTimeMillis() + snoozeMin(c) * 60_000L, label, memo);
+        silence(c, id);
+        if (find(c, id) == null) add(c, System.currentTimeMillis() + snoozeMin(c) * 60_000L, "", 0);
+        else again(c, id);
         UiBus.changed();
+    }
+
+    /** 1분 동안 안 껐을 때: 횟수가 남았으면 간격 뒤에 다시, 다 울렸으면 놓친 알람으로 남겨요 */
+    static void timedOut(Context c, long id) {
+        silence(c, id);
+        Alarm a = find(c, id);
+        if (a == null) return;
+        a.round++;
+        if (a.round < times(c, a)) {
+            a.at = System.currentTimeMillis() + gap(c, a) * 60_000L;
+            update(c, a);
+            UiBus.changed();
+            return;
+        }
+        String label = a.label;
+        off(c, id);
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel("missed", "놓친 알람", NotificationManager.IMPORTANCE_LOW));
+        PendingIntent open = PendingIntent.getActivity(c, 4998, new Intent(c, MainActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        try {
+            nm.notify(notifId(id), new Notification.Builder(c, "missed").setSmallIcon(R.drawable.ic_stat)
+                    .setContentTitle("놓친 알람" + (label.isEmpty() ? "" : " · " + label))
+                    .setContentText(time(System.currentTimeMillis()) + "까지 울리고 멈췄어요")
+                    .setContentIntent(open).setAutoCancel(true).build());
+        } catch (SecurityException ignored) { }
     }
 
     static String time(long ms) {

@@ -10,9 +10,23 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** 알람이 울릴 때 잠금 화면 위에 뜨는 화면. 소리는 알림이 내고, 여기선 끄기·미루기만 */
+/** 알람이 울릴 때 잠금 화면 위에 뜨는 화면. 소리는 AlarmService가 내고, 여기선 끄기·미루기만 */
 public class AlarmActivity extends Activity {
     private long id;
+    private static java.lang.ref.WeakReference<AlarmActivity> open;
+
+    /** 알림에서 끄거나 저절로 멈추면 이 화면도 닫아요 */
+    static void close(long id) {
+        AlarmActivity a = open == null ? null : open.get();
+        if (a != null && a.id == id) a.runOnUiThread(a::finish);
+    }
+
+    @Override
+    protected void onNewIntent(android.content.Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        build();
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -24,8 +38,15 @@ public class AlarmActivity extends Activity {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        open = new java.lang.ref.WeakReference<>(this);
+        build();
+    }
+
+    private void build() {
         id = getIntent().getLongExtra("id", 0);
-        String label = getIntent().getStringExtra("label");
+        Alarms.Alarm a = Alarms.find(this, id);
+        String label = a == null ? "" : a.label;
+        int gap = a == null ? Alarms.snoozeMin(this) : Alarms.gap(this, a);
 
         float d = getResources().getDisplayMetrics().density;
         Typeface bold = font(R.font.pretendard_bold), med = font(R.font.pretendard_medium);
@@ -49,7 +70,7 @@ public class AlarmActivity extends Activity {
         root.addView(t);
 
         TextView l = new TextView(this);
-        l.setText(label == null || label.isEmpty() ? "음메 알람" : label);
+        l.setText(label.isEmpty() ? "음메 알람" : label);
         l.setTextColor(0xFFB0B8C1);
         l.setTextSize(20);
         l.setTypeface(med);
@@ -60,7 +81,7 @@ public class AlarmActivity extends Activity {
         LinearLayout gap = new LinearLayout(this);
         root.addView(gap, new LinearLayout.LayoutParams(1, 0, 1f));
 
-        TextView snooze = button(Alarms.snoozeMin(this) + "분 뒤에 다시", 0xFF2A2E36, 0xFFFFFFFF, med, d);
+        TextView snooze = button(gap + "분 뒤에 다시", 0xFF2A2E36, 0xFFFFFFFF, med, d);
         snooze.setOnClickListener(v -> { Alarms.snooze(this, id); finish(); });
         root.addView(snooze, lp(d, 0));
 

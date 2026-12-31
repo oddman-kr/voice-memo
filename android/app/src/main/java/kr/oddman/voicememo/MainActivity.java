@@ -431,18 +431,19 @@ public class MainActivity extends Activity {
         MemoWidget.updateAll(this);
         Brief.schedule(this);
         Places.registerAll(this);
+        AlarmPlayer.recover(this);
+        // 알림이 꺼져 있어 알람 화면이 못 떴어도, 앱을 열면 끌 수 있게
+        if (AlarmService.ringing != 0) startActivity(Alarms.screen(this, AlarmService.ringing));
         refresh();
     }
 
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
-        if (req == REQ_ALARM_SOUND && res == RESULT_OK && data != null) {
+        if (req == REQ_ALARM_SOUND && res == RESULT_OK && data != null && soundPicked != null) {
             android.net.Uri u = data.getParcelableExtra(android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
-            Alarms.setSound(this, u);
-            Toast.makeText(this, "알람 소리를 바꿨어요 · " + Alarms.soundName(this), Toast.LENGTH_SHORT).show();
+            soundPicked.accept(u);
         }
-        if (req == REQ_ALARM_SOUND) openSettings();
     }
 
     @Override
@@ -450,6 +451,7 @@ public class MainActivity extends Activity {
         super.onPause();
         UiBus.listener = null;
         stopPlayer();
+        stopPreview();
     }
 
     private void refresh() {
@@ -741,8 +743,11 @@ public class MainActivity extends Activity {
             col.setOrientation(LinearLayout.VERTICAL);
             col.setPadding(dp(12), 0, 0, 0);
             col.addView(tv(Alarms.when(a.at), 16, T1, 2));
-            if (!a.label.isEmpty()) {
-                TextView lt = tv(a.label, 13, T3, 0);
+            String sub = Alarms.daysText(a.days);
+            if (!a.label.isEmpty()) sub = a.label + (sub.isEmpty() ? "" : " · " + sub);
+            if (sub.isEmpty()) sub = "눌러서 소리·크기·반복 정하기";
+            {
+                TextView lt = tv(sub, 13, T3, 0);
                 lt.setPadding(0, dp(3), 0, 0);
                 col.addView(lt);
             }
@@ -754,11 +759,278 @@ public class MainActivity extends Activity {
                 refresh();
             }));
             row.addView(x);
+            row.setOnClickListener(v -> alarmSheet(a, false));
             g.addView(row);
         }
         LinearLayout.LayoutParams l = lp(-1, -2);
         l.bottomMargin = dp(12);
         list.addView(g, l);
+    }
+
+    // ---------- 알람 상세 ----------
+
+    private java.util.function.Consumer<Uri> soundPicked;
+    private Runnable previewEnd;
+
+    private void stopPreview() {
+        if (previewEnd == null) return;
+        Runnable r = previewEnd;
+        previewEnd = null;
+        ui.removeCallbacks(r);
+        r.run();
+    }
+
+    private TextView pick(String s) {
+        TextView t = tv(s, 15, T2, 2);
+        t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    private void paintPick(TextView t, boolean on) {
+        t.setBackground(round(on ? T1 : BG, 14));
+        t.setTextColor(on ? WHITE : T2);
+        t.setSelected(on);
+    }
+
+    /** 여러 개 중 하나 고르기 */
+    private View pickRow(String[] names, int[] vals, int cur, IntConsumer on) {
+        LinearLayout row = new LinearLayout(this);
+        TextView[] ts = new TextView[names.length];
+        for (int i = 0; i < names.length; i++) {
+            final int k = i;
+            ts[i] = pick(names[i]);
+            paintPick(ts[i], vals[i] == cur);
+            ts[i].setOnClickListener(v -> {
+                for (int q = 0; q < ts.length; q++) paintPick(ts[q], q == k);
+                on.accept(vals[k]);
+            });
+            LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, dp(48), names[i].length() > 4 ? 1.7f : 1f);
+            if (i > 0) l.leftMargin = dp(6);
+            row.addView(ts[i], l);
+        }
+        return row;
+    }
+
+    /** 알람 하나의 시각·이름·요일·소리·크기·횟수. defaults면 새 알람의 기본값을 정해요 */
+    private void alarmSheet(Alarms.Alarm src, boolean defaults) {
+        final Alarms.Alarm a = new Alarms.Alarm();
+        a.id = src.id; a.at = src.at; a.memoId = src.memoId; a.label = src.label; a.days = src.days; a.hm = src.hm;
+        Uri su = Alarms.sound(this, src);
+        a.sound = su == null ? "" : su.toString();
+        a.vol = Alarms.vol(this, src);
+        a.vib = Alarms.vibrate(this, src) ? 1 : 0;
+        a.gap = Alarms.gap(this, src);
+        a.times = Alarms.times(this, src);
+        final Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(a.at);
+        if (a.days != 0) { cal.set(Calendar.HOUR_OF_DAY, a.hm / 60); cal.set(Calendar.MINUTE, a.hm % 60); }
+        final boolean[] timeTouched = {false};
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        final Dialog[] ref = new Dialog[1];
+        final EditText name = input(a.label, "예: 약 먹기");
+
+        if (defaults) {
+            box.addView(tv("기본 알람 설정", 20, T1, 3));
+            TextView d = tv("따로 정하지 않은 알람은 모두 이렇게 울려요.", 14, T3, 0);
+            d.setPadding(0, dp(8), 0, 0);
+            box.addView(d);
+        } else {
+            box.addView(tv("알람", 14, T3, 2));
+            LinearLayout top = new LinearLayout(this);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView time = tv("", 34, T1, 3);
+            time.setPadding(0, dp(12), dp(8), dp(12));
+            top.addView(time, weight());
+            TextView date = pick("");
+            date.setBackground(round(BG, 14));
+            date.setPadding(dp(16), 0, dp(16), 0);
+            top.addView(date, lp(-2, dp(48)));
+            box.addView(top);
+            Runnable paint = () -> {
+                time.setText(Alarms.time(cal.getTimeInMillis()));
+                time.setContentDescription("시각 바꾸기, " + time.getText());
+                String w = Alarms.when(cal.getTimeInMillis());
+                date.setText(a.days != 0 ? Alarms.daysText(a.days) : w.substring(0, w.length() - Alarms.time(cal.getTimeInMillis()).length()).trim());
+            };
+            paint.run();
+            time.setOnClickListener(v -> new TimePickerDialog(this, (tp, hh, mm) -> {
+                cal.set(Calendar.HOUR_OF_DAY, hh);
+                cal.set(Calendar.MINUTE, mm);
+                cal.set(Calendar.SECOND, 0);
+                cal.set(Calendar.MILLISECOND, 0);
+                timeTouched[0] = true;
+                if (a.days == 0) while (cal.getTimeInMillis() <= System.currentTimeMillis()) cal.add(Calendar.DATE, 1);
+                paint.run();
+            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), false).show());
+            date.setOnClickListener(v -> {
+                if (a.days != 0) { Toast.makeText(this, "아래에서 요일을 바꿀 수 있어요", Toast.LENGTH_SHORT).show(); return; }
+                android.app.DatePickerDialog dp = new android.app.DatePickerDialog(this, (p, y, mo, da) -> {
+                    cal.set(y, mo, da);
+                    timeTouched[0] = true;
+                    while (cal.getTimeInMillis() <= System.currentTimeMillis()) cal.add(Calendar.DATE, 1);
+                    paint.run();
+                }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DATE));
+                dp.getDatePicker().setMinDate(System.currentTimeMillis() - 1000);
+                dp.show();
+            });
+
+            box.addView(fieldLabel("알람 이름"));
+            box.addView(name);
+
+            box.addView(fieldLabel("요일 반복 (안 고르면 한 번만 울려요)"));
+            LinearLayout days = new LinearLayout(this);
+            for (int i = 0; i < 7; i++) {
+                final int bit = 1 << i;
+                TextView t = pick(String.valueOf("월화수목금토일".charAt(i)));
+                paintPick(t, (a.days & bit) != 0);
+                t.setOnClickListener(v -> { a.days ^= bit; timeTouched[0] = true; paintPick(t, (a.days & bit) != 0); paint.run(); });
+                LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, dp(48), 1);
+                if (i > 0) l.leftMargin = dp(5);
+                days.addView(t, l);
+            }
+            box.addView(days);
+        }
+
+        // 소리
+        box.addView(fieldLabel("소리"));
+        LinearLayout ar = settingRow("알람 소리", Alarms.soundName(this, su));
+        TextView arSub = (TextView) ((LinearLayout) ar.getChildAt(0)).getChildAt(1);
+        ImageView ach = new ImageView(this);
+        ach.setImageResource(R.drawable.ic_chevron);
+        ach.setColorFilter(T4);
+        ar.addView(ach, lp(dp(20), dp(20)));
+        ar.setOnClickListener(v -> {
+            stopPreview();
+            soundPicked = u -> { a.sound = u == null ? "" : u.toString(); arSub.setText(Alarms.soundName(this, Alarms.sound(this, a))); };
+            Intent pk = new Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER)
+                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE, android.media.RingtoneManager.TYPE_ALARM)
+                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TITLE, "알람 소리")
+                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Alarms.sound(this, a));
+            try { startActivityForResult(pk, REQ_ALARM_SOUND); }
+            catch (Exception e) { Toast.makeText(this, "이 폰에서는 소리 고르기를 열 수 없어요", Toast.LENGTH_SHORT).show(); }
+        });
+        box.addView(ar);
+
+        // 크기 + 들어보기
+        LinearLayout vb = new LinearLayout(this);
+        vb.setOrientation(LinearLayout.VERTICAL);
+        vb.setBackground(round(BG, 14));
+        vb.setPadding(dp(16), dp(14), dp(12), dp(8));
+        LinearLayout vh = new LinearLayout(this);
+        vh.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout vc = new LinearLayout(this);
+        vc.setOrientation(LinearLayout.VERTICAL);
+        vc.addView(tv("소리 크기", 16, T1, 1));
+        int pv = AlarmPlayer.phoneVolume(this);
+        TextView vs = tv(a.vol == 0 ? "폰 알람 크기 그대로 (" + pv + "%)" : a.vol + "%", 13, T3, 0);
+        vs.setPadding(0, dp(5), 0, 0);
+        vc.addView(vs);
+        vh.addView(vc, weight());
+        TextView hear = pick("들어보기");
+        hear.setBackground(round(WHITE, 12));
+        hear.setPadding(dp(14), 0, dp(14), 0);
+        vh.addView(hear, lp(-2, dp(44)));
+        vb.addView(vh);
+        android.widget.SeekBar sb = new android.widget.SeekBar(this);
+        sb.setMax(9);
+        sb.setProgress(Math.max(0, Math.min(9, Math.round((a.vol == 0 ? pv : a.vol) / 10f) - 1)));
+        sb.setContentDescription("소리 크기");
+        sb.setProgressTintList(android.content.res.ColorStateList.valueOf(T1));
+        sb.setThumbTintList(android.content.res.ColorStateList.valueOf(T1));
+        vb.addView(sb, lp(-1, dp(48)));
+        LinearLayout.LayoutParams vl = lp(-1, -2);
+        vl.bottomMargin = dp(8);
+        box.addView(vb, vl);
+        Runnable play = () -> {
+            stopPreview();
+            if (AlarmService.ringing != 0) return;
+            AlarmPlayer.play(this, Alarms.sound(this, a), a.vol, a.vib == 1);
+            hear.setText("멈추기");
+            previewEnd = () -> { previewEnd = null; if (AlarmService.ringing == 0) AlarmPlayer.stop(this); hear.setText("들어보기"); };
+            ui.postDelayed(previewEnd, 6000);
+        };
+        hear.setOnClickListener(v -> { if (previewEnd != null) stopPreview(); else play.run(); });
+        sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar b, int p, boolean user) {
+                if (!user) return;
+                a.vol = (p + 1) * 10;
+                vs.setText(a.vol + "%");
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar b) { }
+            @Override public void onStopTrackingTouch(android.widget.SeekBar b) { play.run(); } // 손을 떼면 그 크기로 들려줘요
+        });
+
+        LinearLayout vr = settingRow("진동", "소리와 함께 진동해요");
+        TextView vrSub = (TextView) ((LinearLayout) vr.getChildAt(0)).getChildAt(1);
+        vrSub.setText(a.vib == 1 ? "소리와 함께 진동해요" : "소리만 나요");
+        Switch vsw = new Switch(this);
+        vsw.setChecked(a.vib == 1);
+        vsw.setOnCheckedChangeListener((b, on) -> { a.vib = on ? 1 : 0; vrSub.setText(on ? "소리와 함께 진동해요" : "소리만 나요"); });
+        vr.addView(vsw);
+        box.addView(vr);
+
+        // 몇 번, 몇 분마다
+        box.addView(fieldLabel("몇 번 울릴까요?"));
+        TextView hint = tv("", 13, T3, 0);
+        hint.setLineSpacing(dp(3), 1f);
+        hint.setPadding(dp(2), dp(10), 0, 0);
+        Runnable say = () -> hint.setText(a.times == 0 ? "끌 때까지 쉬지 않고 울려요. '" + a.gap + "분 뒤에 다시'로 미룰 수 있어요."
+                : a.times == 1 ? "1분 동안 한 번 울리고 멈춰요."
+                : "안 끄면 1분씩, " + a.gap + "분 간격으로 " + a.times + "번 울려요.");
+        box.addView(pickRow(new String[]{"끌 때까지", "1번", "2번", "3번", "5번"}, new int[]{0, 1, 2, 3, 5}, a.times, n -> { a.times = n; say.run(); }));
+        box.addView(fieldLabel("다시 울리는 간격"));
+        box.addView(pickRow(new String[]{"5분", "10분", "15분", "30분"}, Alarms.SNOOZE_CHOICES, a.gap, n -> { a.gap = n; say.run(); }));
+        say.run();
+        box.addView(hint);
+
+        TextView save = button("저장", true);
+        save.setOnClickListener(v -> {
+            ref[0].dismiss();
+            if (defaults) {
+                Alarms.setDefaults(this, a);
+                Toast.makeText(this, "기본 알람을 바꿨어요", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            // 창을 열어 둔 사이 울리고 끝났거나 지워진 알람이면 되살리지 않아요
+            Alarms.Alarm cur = Alarms.find(this, a.id);
+            if (cur == null && !timeTouched[0]) { Toast.makeText(this, "이미 끝난 알람이에요", Toast.LENGTH_SHORT).show(); refresh(); return; }
+            long now = System.currentTimeMillis();
+            a.label = name.getText().toString().trim();
+            if (timeTouched[0]) {
+                a.hm = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+                long at = cal.getTimeInMillis();
+                a.at = a.days != 0 || at <= now ? Alarms.nextAt(a.hm, a.days, now) : at;
+            } else {
+                a.at = cur.at;
+                a.round = cur.round;
+            }
+            Alarms.update(this, a);
+            Toast.makeText(this, Alarms.when(a.at) + "에 울려요", Toast.LENGTH_SHORT).show();
+            refresh();
+        });
+        LinearLayout.LayoutParams sl = lp(-1, dp(54));
+        sl.topMargin = dp(24);
+        box.addView(save, sl);
+        if (!defaults) {
+            TextView del = tv("알람 지우기", 15, RED, 1);
+            del.setGravity(Gravity.CENTER);
+            del.setPadding(0, dp(18), 0, dp(4));
+            del.setOnClickListener(v -> {
+                ref[0].dismiss();
+                confirm("이 알람을 지울까요?", Alarms.when(a.at) + (a.label.isEmpty() ? "" : " · " + a.label), "지우기", () -> { Alarms.cancel(this, a.id); refresh(); });
+            });
+            box.addView(del);
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        ref[0] = sheet(sv);
+        Window w = ref[0].getWindow();
+        if (w != null) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        ref[0].setOnDismissListener(d -> { stopPreview(); soundPicked = null; });
     }
 
     private void addAccessCards() {
@@ -1668,6 +1940,19 @@ public class MainActivity extends Activity {
             box.addView(at);
         }
 
+        final Dialog[] aref = new Dialog[1];
+        for (Alarms.Alarm al : Alarms.upcoming(this)) {
+            if (al.memoId != m.id) continue;
+            LinearLayout ar = settingRow("알람 " + Alarms.when(al.at), "눌러서 소리·크기·반복 정하기");
+            ImageView ch = new ImageView(this);
+            ch.setImageResource(R.drawable.ic_chevron);
+            ch.setColorFilter(T4);
+            ar.addView(ch, lp(dp(20), dp(20)));
+            ar.setOnClickListener(v -> { aref[0].dismiss(); alarmSheet(al, false); });
+            ((LinearLayout.LayoutParams) ar.getLayoutParams()).topMargin = dp(12);
+            box.addView(ar);
+        }
+
         if (m.transcript != null && !m.transcript.isEmpty()) {
             if (m.meeting()) {
                 TextView th = tv("전체 받아쓰기", 14, T3, 2);
@@ -1740,7 +2025,7 @@ public class MainActivity extends Activity {
 
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
-        ref[0] = sheet(sv);
+        ref[0] = aref[0] = sheet(sv);
     }
 
     // ---------- 항목 메뉴 ----------
@@ -2006,39 +2291,15 @@ public class MainActivity extends Activity {
 
         // 말로 맞춘 알람
         box.addView(fieldLabel("알람 (\"2시간 뒤 알람 맞춰줘\"처럼 말하면 맞춰져요)"));
-        LinearLayout ar = settingRow("알람 소리", Alarms.soundName(this));
+        int dv = Alarms.defVol(this), dt = Alarms.defTimes(this);
+        LinearLayout ar = settingRow("기본 알람 설정", Alarms.soundName(this) + " · 크기 " + (dv == 0 ? "폰 그대로" : dv + "%")
+                + " · " + (dt == 0 ? "끌 때까지" : dt + "번"));
         ImageView ach = new ImageView(this);
         ach.setImageResource(R.drawable.ic_chevron);
         ach.setColorFilter(T4);
         ar.addView(ach, lp(dp(20), dp(20)));
-        ar.setOnClickListener(v -> {
-            ref[0].dismiss();
-            Intent pick = new Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER)
-                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE, android.media.RingtoneManager.TYPE_ALARM)
-                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TITLE, "알람 소리")
-                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
-                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Alarms.sound(this));
-            try { startActivityForResult(pick, REQ_ALARM_SOUND); }
-            catch (Exception e) { Toast.makeText(this, "이 폰에서는 소리 고르기를 열 수 없어요", Toast.LENGTH_SHORT).show(); }
-        });
+        ar.setOnClickListener(v -> { ref[0].dismiss(); alarmSheet(new Alarms.Alarm(), true); });
         box.addView(ar);
-        LinearLayout vr = settingRow("진동", Alarms.vibrate(this) ? "소리와 함께 진동해요" : "소리만 나요");
-        Switch vsw = new Switch(this);
-        vsw.setChecked(Alarms.vibrate(this));
-        vr.addView(vsw);
-        vsw.setOnCheckedChangeListener((b, on) -> { Alarms.setVibrate(this, on); ref[0].dismiss(); openSettings(); });
-        box.addView(vr);
-        LinearLayout sr = settingRow("미루기", Alarms.snoozeMin(this) + "분 뒤에 다시 울려요 · 눌러서 바꾸기");
-        sr.setOnClickListener(v -> {
-            int cur = Alarms.snoozeMin(this), next = Alarms.SNOOZE_CHOICES[0];
-            for (int k = 0; k < Alarms.SNOOZE_CHOICES.length; k++)
-                if (Alarms.SNOOZE_CHOICES[k] == cur) next = Alarms.SNOOZE_CHOICES[(k + 1) % Alarms.SNOOZE_CHOICES.length];
-            Alarms.setSnoozeMin(this, next);
-            ref[0].dismiss();
-            openSettings();
-        });
-        box.addView(sr);
         LinearLayout tr = settingRow("1분 뒤 시험 알람", "소리와 화면이 어떻게 나오는지 미리 들어 보세요");
         tr.setOnClickListener(v -> {
             Alarms.add(this, System.currentTimeMillis() + 60_000L, "시험 알람", 0);

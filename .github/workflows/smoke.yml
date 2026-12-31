@@ -172,6 +172,56 @@ jobs:
           python3 tap.py "끄기" || true
           sleep 1
           adb shell cmd statusbar collapse
+          # 알람 상세: 시험 알람 → 상세 창 → 횟수 바꾸기 → 실제로 울리기 → 1분 뒤 저절로 멈추고 다시 예약
+          adb shell am force-stop $P
+          adb shell cmd media_session volume --stream 4 --set 3 >/dev/null
+          adb shell am start -W -n $P/.MainActivity
+          python3 tap.py "설정"
+          for k in 1 2 3 4; do python3 tap.py "1분 뒤 시험 알람" | tee t.txt; grep -q tapped t.txt && break; adb shell input swipe 540 1700 540 1000 400; sleep 1; done
+          sleep 1
+          python3 tap.py "시험 알람"
+          shot 30_alarm_sheet
+          adb shell input swipe 540 1900 540 500 300
+          sleep 1
+          python3 tap.py "3번"
+          python3 tap.py "5분"
+          adb exec-out screencap -p > shots/31_alarm_sheet2.png
+          python3 tap.py "저장"
+          sleep 1
+          echo "tapped-check saved: $(adb shell cat /data/data/$P/shared_prefs/alarms.xml | tr -d '\r\n' | head -c 600)"
+          adb shell input keyevent 26
+          for k in $(seq 1 30); do adb shell dumpsys activity services $P | grep -q AlarmService && break; sleep 3; done
+          sleep 3
+          adb exec-out screencap -p > shots/32_alarm_real.png
+          echo "tapped-check service: $(adb shell dumpsys activity services $P | grep -E 'AlarmService|isForeground' | head -3 | tr -d '\r\n')"
+          echo "tapped-check player: $(adb shell dumpsys audio | grep -E 'USAGE_ALARM' | grep -i started | head -2 | tr -d '\r\n')"
+          sleep 65
+          echo "tapped-check after-1min service: $(adb shell dumpsys activity services $P | grep -c AlarmService)"
+          echo "tapped-check after-1min prefs: $(adb shell cat /data/data/$P/shared_prefs/alarms.xml | tr -d '\r\n' | head -c 600)"
+          adb shell input keyevent 224
+          adb shell wm dismiss-keyguard
+          sleep 1
+          adb shell am start -W -n $P/.MainActivity
+          shot 33_after_alarm
+          # 크기·요일
+          python3 tap.py "시험 알람"
+          sleep 1
+          python3 tap.py "월"
+          python3 tap.py "수"
+          adb shell input swipe 540 1900 540 1200 300
+          sleep 1
+          python3 tap.py "소리 크기*"
+          python3 tap.py "들어보기"
+          sleep 1
+          echo "tapped-check preview: $(adb shell dumpsys audio | grep -E 'USAGE_ALARM' | grep -i started | head -1 | tr -d '\r\n')"
+          adb exec-out screencap -p > shots/34_alarm_days.png
+          adb shell input swipe 540 1900 540 300 300
+          sleep 1
+          python3 tap.py "저장"
+          shot 35_alarm_days_home
+          python3 tap.py "알람 지우기"
+          sleep 1
+          python3 tap.py "지우기"
           # 시나리오 3: 항목 체크 (한 번 → 안내, 두 번 → 완료 알림 → 되돌리기)
           adb shell am force-stop $P
           cat > seed.sql <<'SQL'
