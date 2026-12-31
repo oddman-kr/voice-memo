@@ -42,8 +42,8 @@ jobs:
           xml = subprocess.run(["adb", "shell", "cat", "/sdcard/ui.xml"], capture_output=True, text=True).stdout
           for m in re.finditer(r'<node [^>]*>', xml):
               n = m.group(0)
-              t = re.search(r' text="([^"]*)"', n).group(1)
-              d = re.search(r'content-desc="([^"]*)"', n).group(1)
+              t = (re.search(r' text="([^"]*)"', n) or re.search(r" text='([^']*)'", n) or re.match("()", "")).group(1)
+              d = (re.search(r'content-desc="([^"]*)"', n) or re.search(r"content-desc='([^']*)'", n) or re.match("()", "")).group(1)
               if want == t or want == d or (want.endswith("*") and t.startswith(want[:-1])):
                   b = list(map(int, re.findall(r"\d+", re.search(r'bounds="([^"]*)"', n).group(1))))
                   x, y = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
@@ -217,9 +217,15 @@ jobs:
           done
           adb shell input keyevent 3
           shot 19_widgets
-          adb shell input swipe 900 1000 100 1000 200
-          shot 19b_widgets2
-          adb shell am start -W -n $P/.MainActivity --ez write true
+          python3 tap.py "말하기"
+          sleep 3
+          shot 19c_record_from_widget
+          python3 tap.py "취소"
+          sleep 1
+          adb shell input keyevent 3
+          sleep 1
+          python3 tap.py "글로 적기"
+          sleep 2
           shot 20_write_from_widget
           adb shell input keyevent 4
           adb shell input keyevent 4

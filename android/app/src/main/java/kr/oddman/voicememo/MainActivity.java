@@ -2392,6 +2392,9 @@ public class MainActivity extends Activity {
         st.setPadding(0, dp(5), 0, 0);
         col.addView(st);
         row.addView(col, weight());
+        LinearLayout.LayoutParams rl = lp(-1, -2);
+        rl.bottomMargin = dp(8);
+        row.setLayoutParams(rl);
         return row;
     }
 
