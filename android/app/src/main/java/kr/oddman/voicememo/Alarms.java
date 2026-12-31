@@ -27,8 +27,40 @@ public class Alarms {
     static final String ACT_RING = "kr.oddman.voicememo.ALARM_RING";
     static final String ACT_OFF = "kr.oddman.voicememo.ALARM_OFF";
     static final String ACT_SNOOZE = "kr.oddman.voicememo.ALARM_SNOOZE";
-    static final String CH = "alarm2";
-    static final int SNOOZE_MIN = 10;
+    static final int[] SNOOZE_CHOICES = {5, 10, 15, 30};
+
+    // ---------- 설정: 소리·미루기 ----------
+
+    /** 고른 알람 소리. 비어 있으면 폰 기본 알람 소리 */
+    public static Uri sound(Context c) {
+        String s = sp(c).getString("sound", "");
+        if (!s.isEmpty()) return Uri.parse(s);
+        Uri d = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+        return d != null ? d : RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+    }
+
+    public static void setSound(Context c, Uri u) {
+        sp(c).edit().putString("sound", u == null ? "" : u.toString()).apply();
+    }
+
+    public static String soundName(Context c) {
+        try {
+            android.media.Ringtone r = RingtoneManager.getRingtone(c, sound(c));
+            if (r != null) return r.getTitle(c);
+        } catch (Exception ignored) { }
+        return "기본 알람 소리";
+    }
+
+    public static boolean vibrate(Context c) { return sp(c).getBoolean("vibrate", true); }
+    public static void setVibrate(Context c, boolean on) { sp(c).edit().putBoolean("vibrate", on).apply(); }
+
+    public static int snoozeMin(Context c) { return sp(c).getInt("snooze", 10); }
+    public static void setSnoozeMin(Context c, int m) { sp(c).edit().putInt("snooze", m).apply(); }
+
+    /** 소리·진동이 바뀌면 알림 채널을 새로 만들어야 해요 (안드로이드는 만든 채널의 소리를 못 바꿔요) */
+    static String channelId(Context c) {
+        return "alarm_" + Integer.toHexString((sound(c).toString() + vibrate(c)).hashCode());
+    }
 
     public static class Alarm {
         public long id, at, memoId;
@@ -138,26 +170,28 @@ public class Alarms {
         return null;
     }
 
-    static void channel(Context c) {
+    static String channel(Context c) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
-        if (nm.getNotificationChannel(CH) != null) return;
-        NotificationChannel ch = new NotificationChannel(CH, "알람", NotificationManager.IMPORTANCE_HIGH);
-        Uri snd = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-        if (snd == null) snd = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-        ch.setSound(snd, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+        String id = channelId(c);
+        for (NotificationChannel old : nm.getNotificationChannels())
+            if ((old.getId().startsWith("alarm") && !old.getId().equals(id))) nm.deleteNotificationChannel(old.getId());
+        if (nm.getNotificationChannel(id) != null) return id;
+        NotificationChannel ch = new NotificationChannel(id, "알람", NotificationManager.IMPORTANCE_HIGH);
+        ch.setSound(sound(c), new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
-        ch.enableVibration(true);
-        ch.setVibrationPattern(new long[]{0, 800, 600, 800, 600});
+        ch.enableVibration(vibrate(c));
+        if (vibrate(c)) ch.setVibrationPattern(new long[]{0, 800, 600, 800, 600});
         ch.setBypassDnd(true);
         ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         nm.createNotificationChannel(ch);
+        return id;
     }
 
     /** 알람 시각: 계속 울리는 알림 + 잠금 화면 위 알람 화면 */
     static void ring(Context c, long id) {
         Alarm a = find(c, id);
         String label = a == null || a.label.isEmpty() ? "음메 알람" : a.label;
-        channel(c);
+        String chId = channel(c);
         Intent full = new Intent(c, AlarmActivity.class).putExtra("id", id).putExtra("label", label)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_USER_ACTION);
         PendingIntent fullPi = PendingIntent.getActivity(c, notifId(id), full, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -165,7 +199,7 @@ public class Alarms {
                 new Intent(c, Alerts.class).setAction(ACT_OFF).putExtra("id", id), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         PendingIntent snooze = PendingIntent.getBroadcast(c, notifId(id) + 2,
                 new Intent(c, Alerts.class).setAction(ACT_SNOOZE).putExtra("id", id), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(c, CH)
+        Notification n = new Notification.Builder(c, chId)
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(label)
                 .setContentText(time(System.currentTimeMillis()) + " 알람이에요")
@@ -175,7 +209,7 @@ public class Alarms {
                 .setContentIntent(fullPi)
                 .setDeleteIntent(off)
                 .setOngoing(true)
-                .addAction(new Notification.Action.Builder(null, SNOOZE_MIN + "분 뒤", snooze).build())
+                .addAction(new Notification.Action.Builder(null, snoozeMin(c) + "분 뒤", snooze).build())
                 .addAction(new Notification.Action.Builder(null, "끄기", off).build())
                 .build();
         n.flags |= Notification.FLAG_INSISTENT; // 끌 때까지 계속 울려요
@@ -195,7 +229,7 @@ public class Alarms {
         String label = a == null ? "" : a.label;
         long memo = a == null ? 0 : a.memoId;
         off(c, id);
-        add(c, System.currentTimeMillis() + SNOOZE_MIN * 60_000L, label, memo);
+        add(c, System.currentTimeMillis() + snoozeMin(c) * 60_000L, label, memo);
         UiBus.changed();
     }
 

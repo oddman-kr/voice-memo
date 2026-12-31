@@ -51,6 +51,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
+    static final int REQ_ALARM_SOUND = 731;
     static final int HOME = 0, CAT = 1, HIST = 2, PERSON = 3;
     static final int REQ_CAL = 7, REQ_LOC = 8, REQ_BG = 9;
     static final Pattern PHONE = Pattern.compile("0\\d{1,2}-?\\d{3,4}-?\\d{4}");
@@ -387,6 +388,17 @@ public class MainActivity extends Activity {
         Brief.schedule(this);
         Places.registerAll(this);
         refresh();
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == REQ_ALARM_SOUND && res == RESULT_OK && data != null) {
+            android.net.Uri u = data.getParcelableExtra(android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+            Alarms.setSound(this, u);
+            Toast.makeText(this, "알람 소리를 바꿨어요 · " + Alarms.soundName(this), Toast.LENGTH_SHORT).show();
+        }
+        if (req == REQ_ALARM_SOUND) openSettings();
     }
 
     @Override
@@ -1660,6 +1672,50 @@ public class MainActivity extends Activity {
             });
             box.addView(pick);
         }
+
+        // 말로 맞춘 알람
+        box.addView(fieldLabel("알람 (\"2시간 뒤 알람 맞춰줘\"처럼 말하면 맞춰져요)"));
+        LinearLayout ar = settingRow("알람 소리", Alarms.soundName(this));
+        ImageView ach = new ImageView(this);
+        ach.setImageResource(R.drawable.ic_chevron);
+        ach.setColorFilter(T4);
+        ar.addView(ach, lp(dp(20), dp(20)));
+        ar.setOnClickListener(v -> {
+            ref[0].dismiss();
+            Intent pick = new Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER)
+                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE, android.media.RingtoneManager.TYPE_ALARM)
+                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TITLE, "알람 소리")
+                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                    .putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Alarms.sound(this));
+            try { startActivityForResult(pick, REQ_ALARM_SOUND); }
+            catch (Exception e) { Toast.makeText(this, "이 폰에서는 소리 고르기를 열 수 없어요", Toast.LENGTH_SHORT).show(); }
+        });
+        box.addView(ar);
+        LinearLayout vr = settingRow("진동", Alarms.vibrate(this) ? "소리와 함께 진동해요" : "소리만 나요");
+        Switch vsw = new Switch(this);
+        vsw.setChecked(Alarms.vibrate(this));
+        vr.addView(vsw);
+        vsw.setOnCheckedChangeListener((b, on) -> { Alarms.setVibrate(this, on); ref[0].dismiss(); openSettings(); });
+        box.addView(vr);
+        LinearLayout sr = settingRow("미루기", Alarms.snoozeMin(this) + "분 뒤에 다시 울려요 · 눌러서 바꾸기");
+        sr.setOnClickListener(v -> {
+            int cur = Alarms.snoozeMin(this), next = Alarms.SNOOZE_CHOICES[0];
+            for (int k = 0; k < Alarms.SNOOZE_CHOICES.length; k++)
+                if (Alarms.SNOOZE_CHOICES[k] == cur) next = Alarms.SNOOZE_CHOICES[(k + 1) % Alarms.SNOOZE_CHOICES.length];
+            Alarms.setSnoozeMin(this, next);
+            ref[0].dismiss();
+            openSettings();
+        });
+        box.addView(sr);
+        LinearLayout tr = settingRow("1분 뒤 시험 알람", "소리와 화면이 어떻게 나오는지 미리 들어 보세요");
+        tr.setOnClickListener(v -> {
+            Alarms.add(this, System.currentTimeMillis() + 60_000L, "시험 알람", 0);
+            ref[0].dismiss();
+            Toast.makeText(this, "1분 뒤에 울려요. 폰을 잠가 두면 알람 화면도 볼 수 있어요", Toast.LENGTH_LONG).show();
+            refresh();
+        });
+        box.addView(tr);
 
         // 아침 요약
         box.addView(fieldLabel("아침 요약 알림"));

@@ -155,7 +155,7 @@ public class RecordService extends Service {
         MemoWidget.updateAll(this);
         if (save && ok && dur >= 800 && file.length() > 0) {
             long id = Db.get(this).addMemo(file.getAbsolutePath(), startedAt, dur, meeting ? "meeting" : "memo");
-            toast(meeting ? "회의 녹음을 저장했어요. 정리하는 데 시간이 조금 걸려요" : "저장했어요");
+            toast(meeting ? "회의 녹음을 저장했어요. 정리하는 데 시간이 조금 걸려요" : "녹음 저장했어요 · 정리하는 중이에요");
             UiBus.changed();
             Classifier.enqueue(this, id);
         } else {

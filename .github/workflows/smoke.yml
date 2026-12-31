@@ -116,6 +116,13 @@ jobs:
           sleep 1
           python3 tap.py "설정"
           sleep 1
+          adb shell input swipe 540 1700 540 700 300
+          sleep 1
+          shot 07e_alarm_settings
+          adb shell input keyevent 4
+          sleep 1
+          python3 tap.py "설정"
+          sleep 1
           adb shell input keyevent 4
           sleep 1
           python3 tap.py "설정"

@@ -112,13 +112,67 @@ public class Classifier {
             }
             Places.refreshSoon(app);
             ok = true;
+            notifyDone(app, id, summary(r.items, done));
         } catch (java.net.UnknownHostException | java.net.SocketTimeoutException | java.net.ConnectException e) {
             db.setStatus(id, "error", "인터넷 연결을 확인해 주세요");
+            toast(app, "정리하지 못했어요 · 인터넷 연결을 확인해 주세요");
         } catch (Exception e) {
-            db.setStatus(id, "error", friendly(e));
+            String why = friendly(e);
+            db.setStatus(id, "error", why);
+            toast(app, "정리하지 못했어요 · " + why);
         } finally {
             if (!ok) Entitlement.refund(app, reserved);
         }
+    }
+
+    /** "다이소 2개 · 할 일 1개 · 알람 오늘 오후 5:00" */
+    static String summary(List<Db.Item> items, CharSequence done) {
+        java.util.LinkedHashMap<String, Integer> n = new java.util.LinkedHashMap<>();
+        for (Db.Item it : items) n.put(it.category, n.getOrDefault(it.category, 0) + 1);
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, Integer> e : n.entrySet()) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(e.getKey()).append(' ').append(e.getValue()).append("개");
+        }
+        if (done != null) {
+            for (String ln : done.toString().split("\n")) {
+                if (ln.trim().isEmpty()) continue;
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append(ln.replaceFirst(": ", " "));
+            }
+        }
+        return sb.toString();
+    }
+
+    private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    static void toast(Context app, String msg) {
+        MAIN.post(() -> android.widget.Toast.makeText(app, msg, android.widget.Toast.LENGTH_LONG).show());
+    }
+
+    /** 정리 결과를 바로 알려줘요: 짧은 팝업 + 앱이 안 보일 땐 알림도 남겨요 */
+    private static void notifyDone(Context app, long id, String sum) {
+        String msg = sum.isEmpty() ? "정리했어요 · 새로 넣을 건 없었어요" : "정리했어요 · " + sum;
+        toast(app, msg);
+        if (UiBus.listener != null) return; // 앱을 보고 있으면 화면이 바로 바뀌니까 알림은 생략
+        android.app.NotificationManager nm = app.getSystemService(android.app.NotificationManager.class);
+        android.app.NotificationChannel ch = new android.app.NotificationChannel("done", "정리 완료", android.app.NotificationManager.IMPORTANCE_DEFAULT);
+        ch.setSound(null, null);
+        ch.enableVibration(false);
+        nm.createNotificationChannel(ch);
+        android.app.PendingIntent pi = android.app.PendingIntent.getActivity(app, 0,
+                new android.content.Intent(app, MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                android.app.PendingIntent.FLAG_IMMUTABLE);
+        android.app.Notification nt = new android.app.Notification.Builder(app, "done")
+                .setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle(sum.isEmpty() ? "정리했어요" : "정리했어요")
+                .setContentText(sum.isEmpty() ? "새로 넣을 건 없었어요" : sum)
+                .setStyle(new android.app.Notification.BigTextStyle().bigText(sum.isEmpty() ? "새로 넣을 건 없었어요" : sum.replace(" · ", "\n")))
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .setTimeoutAfter(6 * 3600_000L)
+                .build();
+        try { nm.notify((int) (800 + id % 1000), nt); } catch (SecurityException ignored) { }
     }
 
     /** 앱이 꺼져 있을 때만 조용히 알려요 */

@@ -60,7 +60,7 @@ public class AlarmActivity extends Activity {
         LinearLayout gap = new LinearLayout(this);
         root.addView(gap, new LinearLayout.LayoutParams(1, 0, 1f));
 
-        TextView snooze = button(Alarms.SNOOZE_MIN + "분 뒤에 다시", 0xFF2A2E36, 0xFFFFFFFF, med, d);
+        TextView snooze = button(Alarms.snoozeMin(this) + "분 뒤에 다시", 0xFF2A2E36, 0xFFFFFFFF, med, d);
         snooze.setOnClickListener(v -> { Alarms.snooze(this, id); finish(); });
         root.addView(snooze, lp(d, 0));
 
