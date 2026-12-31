@@ -175,7 +175,8 @@ jobs:
           # 시나리오 3: 항목 체크 (한 번 → 안내, 두 번 → 완료 알림 → 되돌리기)
           adb shell am force-stop $P
           cat > seed.sql <<'SQL'
-          INSERT INTO item(memo_id,category,text,done,created) VALUES(1,'다이소','건전지 AA 4개',0,1),(1,'다이소','수세미',0,2),(1,'송금','엄마 5만원 보내기',0,3);
+          INSERT INTO item(memo_id,category,text,due,done,created) VALUES(1,'다이소','건전지 AA 4개',NULL,0,1),(1,'다이소','수세미',NULL,0,2),(1,'송금','엄마 5만원 보내기',NULL,0,3),(1,'할 일','정형외과 예약',strftime('%Y-%m-%d 18:00','now','+2 days'),0,4);
+          UPDATE memo SET status='done' WHERE status='error';
           SQL
           adb push seed.sql /data/local/tmp/seed.sql
           adb shell "sqlite3 /data/data/$P/databases/memo.db < /data/local/tmp/seed.sql"
@@ -190,7 +191,43 @@ jobs:
           python3 tap.py "되돌리기"
           sleep 1
           adb exec-out screencap -p > shots/16d_undo.png
-          adb shell cmd uimode night no
+          python3 tap.py "다이소 2"
+          shot 17_filter
+          # 위젯 3종을 바탕화면에 붙여 보기
+          adb shell am force-stop $P
+          for w in "녹음 버튼 (1칸)" "남은 것 보기 (2×2칸)" "말하기 막대 (4칸)"; do
+            adb shell am start -W -n $P/.MainActivity
+            sleep 1
+            python3 tap.py "설정"
+            sleep 1
+            for k in 1 2 3 4 5; do
+              python3 tap.py "$w" | tee t.txt
+              grep -q tapped t.txt && break
+              adb shell input swipe 540 1700 540 1000 400
+              sleep 1
+            done
+            sleep 3
+            adb exec-out screencap -p > "shots/18_pin.png"
+            python3 tap.py "Add automatically"
+            python3 tap.py "Add to home screen"
+            python3 tap.py "Add"
+            sleep 2
+            adb shell input keyevent 4
+            sleep 1
+          done
+          adb shell input keyevent 3
+          shot 19_widgets
+          adb shell input swipe 900 1000 100 1000 200
+          shot 19b_widgets2
+          adb shell am start -W -n $P/.MainActivity --ez write true
+          shot 20_write_from_widget
+          adb shell input keyevent 4
+          adb shell input keyevent 4
+          # 다 끝냈을 때
+          adb shell am force-stop $P
+          adb shell "sqlite3 /data/data/$P/databases/memo.db 'UPDATE item SET done=1'"
+          adb shell am start -W -n $P/.MainActivity
+          shot 21_empty
           adb shell input keyevent 3
           sleep 2
           adb shell input swipe 540 1900 540 500 300

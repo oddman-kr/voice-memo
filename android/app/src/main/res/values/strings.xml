@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">음메</string>
-    <string name="widget_name">원탭 녹음</string>
-    <color name="icon_bg">#DDF1FF</color>
+    <string name="widget_name">녹음 버튼</string>
+    <string name="widget_list_name">남은 것 보기</string>
+    <string name="widget_bar_name">말하기 막대</string>
+    <string name="wd_1">누르면 바로 녹음해요</string>
+    <string name="wd_2">분류별로 남은 개수를 보고 바로 말해요</string>
+    <string name="wd_3">말하기와 글로 적기를 한 줄에 모았어요</string>
     <string name="sc_record">바로 녹음</string>
     <string name="sc_meeting">회의 녹음</string>
     <string name="tile_name">음메 녹음</string>

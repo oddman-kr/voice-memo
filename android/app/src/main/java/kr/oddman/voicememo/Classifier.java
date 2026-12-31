@@ -26,6 +26,7 @@ public class Classifier {
                 work(app, memoId);
             } finally {
                 RUNNING.remove(memoId);
+                MemoWidget.updateAll(app);
                 UiBus.changed();
             }
         });

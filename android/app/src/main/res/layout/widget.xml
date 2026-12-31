@@ -1,26 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/w_root"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:gravity="center"
-    android:orientation="vertical">
-    <ImageView
-        android:id="@+id/w_icon"
-        android:layout_width="52dp"
-        android:layout_height="52dp"
-        android:background="@drawable/widget_bg"
-        android:padding="13dp"
-        android:src="@drawable/ic_mic"
-        android:contentDescription="@string/widget_name" />
-    <TextView
-        android:id="@+id/w_label"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:shadowColor="#99000000"
-        android:shadowRadius="3"
-        android:text="녹음"
-        android:textColor="#FFFFFFFF"
-        android:textSize="12sp" />
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/w_root" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
+    <FrameLayout android:layout_width="64dp" android:layout_height="58dp">
+        <ImageView android:layout_width="54dp" android:layout_height="54dp" android:layout_gravity="center_horizontal|top" android:src="@drawable/ic_cow" android:contentDescription="@string/widget_name" />
+        <ImageView android:id="@+id/w_icon" android:layout_width="26dp" android:layout_height="26dp" android:layout_gravity="end|bottom" android:background="@drawable/w_badge" android:padding="6dp" android:src="@drawable/ic_mic" />
+    </FrameLayout>
+    <TextView android:id="@+id/w_label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:shadowColor="#99000000" android:shadowRadius="3" android:text="녹음" android:textColor="#FFFFFFFF" android:textSize="12sp" />
 </LinearLayout>

@@ -72,6 +72,12 @@ public class MainActivity extends Activity {
     private int screen = HOME;
     private String catName = null;
     private LinearLayout list, navHome, navHist;
+    private View statusBg;
+    private int insetTop = 0, insetBottom = 0;
+    /** 홈에서 고른 분류 칩. null이면 전체 */
+    private String homeCat = null;
+    private boolean homeRows = false;
+    static final int INK = 0xFF1E1E24, PINK = 0xFFFFB3C1, SUB = 0xFF5F6470;
     private ScrollView scroll;
     private MediaPlayer player;
     private long playingMemo = -1;
@@ -259,52 +265,78 @@ public class MainActivity extends Activity {
 
         Window w = getWindow();
         w.setStatusBarColor(BG);
-        w.setNavigationBarColor(WHITE);
+        w.setNavigationBarColor(BG);
 
         frame = new FrameLayout(this);
         frame.setBackgroundColor(BG);
-        frame.setFitsSystemWindows(true);
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
 
         scroll = new ScrollView(this);
         scroll.setClipToPadding(false);
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(dp(16), dp(20), dp(16), dp(40));
+        list.setClipToPadding(false);
+        list.setClipChildren(false);
         scroll.addView(list);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        frame.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
 
-        // 아래 탭
+        statusBg = new View(this);
+        frame.addView(statusBg, new FrameLayout.LayoutParams(-1, 0, Gravity.TOP));
+
+        // 떠 있는 아래 메뉴
         LinearLayout nav = new LinearLayout(this);
-        nav.setBackgroundColor(WHITE);
+        nav.setBackground(round(WHITE, 36));
+        nav.setElevation(dp(8));
+        nav.setClickable(true);
         nav.setGravity(Gravity.CENTER_VERTICAL);
-        View navLine = new View(this);
-        navLine.setBackgroundColor(NAVLINE);
-        root.addView(navLine, lp(-1, dp(1)));
         navHome = navItem(R.drawable.ic_list, "정리", () -> go(HOME, null));
         navHist = navItem(R.drawable.ic_history, "기록", () -> go(HIST, null));
-        nav.addView(navHome, weight());
-        nav.addView(new View(this), lp(dp(88), 1));
-        nav.addView(navHist, weight());
-        root.addView(nav, lp(-1, dp(64)));
+        nav.addView(navHome, new LinearLayout.LayoutParams(0, -1, 1));
+        nav.addView(new View(this), lp(dp(96), 1));
+        nav.addView(navHist, new LinearLayout.LayoutParams(0, -1, 1));
+        FrameLayout.LayoutParams nl = new FrameLayout.LayoutParams(-1, dp(72), Gravity.BOTTOM);
+        nl.leftMargin = dp(16); nl.rightMargin = dp(16);
+        frame.addView(nav, nl);
 
-        // 가운데 녹음 버튼
+        // 뿔 달린 녹음 버튼
+        ImageView horns = new ImageView(this);
+        horns.setImageResource(R.drawable.art_horns);
+        horns.setElevation(dp(9));
+        FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(dp(104), dp(64), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        frame.addView(horns, hl);
         FrameLayout mic = new FrameLayout(this);
-        GradientDrawable mg = oval(T1);
-        mg.setStroke(dp(5), BG);
+        GradientDrawable mg = oval(PINK);
+        mg.setStroke(dp(4), INK);
         mic.setBackground(mg);
-        mic.setElevation(dp(6));
+        mic.setElevation(dp(10));
+        mic.setOutlineProvider(null);
         ImageView mi = new ImageView(this);
         mi.setImageResource(R.drawable.ic_mic);
-        mic.addView(mi, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
-        mic.setContentDescription("녹음");
+        mi.setColorFilter(INK);
+        mic.addView(mi, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
+        mic.setContentDescription("눌러서 말하기");
         mic.setOnClickListener(v -> startActivity(new Intent(this, RecordActivity.class)));
-        FrameLayout.LayoutParams ml = new FrameLayout.LayoutParams(dp(68), dp(68), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        ml.bottomMargin = dp(26);
+        FrameLayout.LayoutParams ml = new FrameLayout.LayoutParams(dp(80), dp(80), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         frame.addView(mic, ml);
+
+        Runnable place = () -> {
+            FrameLayout.LayoutParams sl = (FrameLayout.LayoutParams) statusBg.getLayoutParams();
+            sl.height = insetTop;
+            statusBg.setLayoutParams(sl);
+            nl.bottomMargin = insetBottom + dp(14);
+            hl.bottomMargin = insetBottom + dp(80);
+            ml.bottomMargin = insetBottom + dp(32);
+            nav.setLayoutParams(nl);
+            horns.setLayoutParams(hl);
+            mic.setLayoutParams(ml);
+            list.setPadding(dp(16), insetTop + dp(20), dp(16), insetBottom + dp(172));
+        };
+        place.run();
+        frame.setOnApplyWindowInsetsListener((v, in) -> {
+            insetTop = in.getSystemWindowInsetTop();
+            insetBottom = in.getSystemWindowInsetBottom();
+            place.run();
+            return in;
+        });
 
         setContentView(frame);
         lightBars();
@@ -336,6 +368,10 @@ public class MainActivity extends Activity {
     private void handleIntent(Intent i) {
         String cat = i == null ? null : i.getStringExtra("cat");
         if (cat != null) { screen = CAT; catName = cat; i.removeExtra("cat"); }
+        if (i != null && i.getBooleanExtra("write", false)) {
+            i.removeExtra("write");
+            frame.post(() -> { if (!isFinishing()) textMemoSheet(null); });
+        }
     }
 
     private LinearLayout navItem(int icon, String label, Runnable onClick) {
@@ -345,7 +381,7 @@ public class MainActivity extends Activity {
         ImageView iv = new ImageView(this);
         iv.setImageResource(icon);
         l.addView(iv, lp(dp(24), dp(24)));
-        TextView t = tv(label, 11, T4, 2);
+        TextView t = tv(label, 14, SUB, 2);
         t.setGravity(Gravity.CENTER);
         t.setPadding(0, dp(4), 0, 0);
         l.addView(t, lp(-1, -2));
@@ -354,8 +390,9 @@ public class MainActivity extends Activity {
     }
 
     private void paintNav(LinearLayout item, boolean on) {
-        ((ImageView) item.getChildAt(0)).setColorFilter(on ? T1 : T4);
-        ((TextView) item.getChildAt(1)).setTextColor(on ? T1 : T4);
+        ((ImageView) item.getChildAt(0)).setColorFilter(on ? INK : SUB);
+        ((TextView) item.getChildAt(1)).setTextColor(on ? INK : SUB);
+        ((TextView) item.getChildAt(1)).setTypeface(on ? fB : fM);
     }
 
     private void go(int s, String cat) {
@@ -419,6 +456,17 @@ public class MainActivity extends Activity {
         paintNav(navHome, screen != HIST);
         paintNav(navHist, screen == HIST);
         list.removeAllViews();
+        homeRows = false;
+        int top = BG, body = BG;
+        if (screen != CAT && screen != PERSON && screen != HIST) {
+            top = WHITE;
+            if (Db.get(this).allOpen().isEmpty()) body = WHITE;
+        }
+        statusBg.setBackgroundColor(top);
+        frame.setBackgroundColor(body);
+        getWindow().setStatusBarColor(top);
+        getWindow().setNavigationBarColor(body);
+        MemoWidget.updateAll(this);
         if (screen == CAT && catName != null) buildCat(catName);
         else if (screen == PERSON && catName != null) buildPerson(catName);
         else if (screen == HIST) buildHist();
@@ -427,84 +475,236 @@ public class MainActivity extends Activity {
 
     // ---------- 정리 홈 ----------
 
-    private void buildHome() {
-        List<Db.Item> open = Db.get(this).allOpen();
-        Map<String, List<Db.Item>> by = new LinkedHashMap<>();
-        for (String c : allCats()) by.put(c, new ArrayList<>());
-        for (Db.Item it : open) {
-            if (!by.containsKey(it.category)) by.put(it.category, new ArrayList<>());
-            by.get(it.category).add(it);
+    private TextView fixed(String t, float size, int color, int w) {
+        TextView v = tv(t, size, color, w);
+        v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, size); // 머리글은 자리가 정해져 있어 글씨 크기 설정과 상관없이
+        return v;
+    }
+
+    private void put(FrameLayout f, View v, int w, int h, int left, int top) {
+        FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(w, h);
+        l.leftMargin = dp(left); l.topMargin = dp(top);
+        f.addView(v, l);
+    }
+
+    private View headButton(int icon, String label, Runnable run) {
+        View b = iconBox(icon, INK, WHITE, 48, 22, -1);
+        b.setContentDescription(label);
+        b.setOnClickListener(v -> run.run());
+        return b;
+    }
+
+    /** 젖소 무늬 머리글. count < 0이면 큰 글씨 한 줄(title)만 */
+    private void homeHeader(int count, String title, Db.Item urgent) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(WHITE);
+        float r = count >= 0 ? dp(34) : 0;
+        bg.setCornerRadii(new float[]{0, 0, 0, 0, r, r, r, r});
+        box.setBackground(bg);
+
+        FrameLayout f = new FrameLayout(this);
+        ImageView art = new ImageView(this);
+        art.setImageResource(R.drawable.art_home_top);
+        FrameLayout.LayoutParams al = new FrameLayout.LayoutParams(dp(390), dp(104), Gravity.END | Gravity.TOP);
+        f.addView(art, al);
+        LinearLayout btns = new LinearLayout(this);
+        btns.addView(headButton(R.drawable.ic_edit, "글로 적기", () -> textMemoSheet(null)));
+        View gap = new View(this);
+        btns.addView(gap, lp(dp(8), 1));
+        btns.addView(headButton(R.drawable.ic_settings, "설정", this::openSettings));
+        FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.TOP);
+        bl.topMargin = dp(24); bl.rightMargin = dp(16);
+        f.addView(btns, bl);
+        put(f, fixed(new SimpleDateFormat("M월 d일 EEEE", Locale.KOREAN).format(new Date()), 15, SUB, 1), -2, -2, 22, 34);
+
+        if (count >= 0) {
+            put(f, fixed("남은 것", 28, INK, 3), -2, -2, 22, 66);
+            TextView n = fixed(count + "개", count > 99 ? 48 : count > 9 ? 58 : 72, INK, 3);
+            n.setLetterSpacing(-0.04f);
+            put(f, n, -2, -2, 20, count > 9 ? 116 : 106);
+            ImageView face = new ImageView(this);
+            face.setImageResource(R.drawable.art_face);
+            int size = urgent != null ? 190 : 164;
+            FrameLayout.LayoutParams fl = new FrameLayout.LayoutParams(dp(size), dp(size), Gravity.END | Gravity.TOP);
+            fl.topMargin = dp(urgent != null ? 82 : 62);
+            fl.rightMargin = dp(urgent != null ? 14 : 20);
+            f.addView(face, fl);
+            box.addView(f, lp(-1, dp(urgent != null ? 214 : 226)));
+        } else {
+            TextView t = fixed(title, title.length() > 7 ? 32 : 44, INK, 3);
+            t.setLetterSpacing(-0.03f);
+            put(f, t, -2, -2, 21, title.length() > 7 ? 112 : 68);
+            box.addView(f, lp(-1, dp(title.length() > 7 ? 160 : 128)));
         }
 
-        TextView date = tv(new SimpleDateFormat("M월 d일 EEEE", Locale.KOREAN).format(new Date()), 14, T3, 1);
-        date.setPadding(dp(6), dp(4), 0, 0);
-        list.addView(date);
-        LinearLayout head = new LinearLayout(this);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(6), dp(8), 0, dp(18));
+        if (urgent != null) {
+            LinearLayout c = new LinearLayout(this);
+            c.setGravity(Gravity.CENTER_VERTICAL);
+            c.setBackground(round(INK, 26));
+            c.setPadding(dp(16), dp(16), dp(16), dp(16));
+            TextView d = fixed(dday(urgent.due), 20, INK, 3);
+            d.setGravity(Gravity.CENTER);
+            d.setBackground(round(PINK, 20));
+            c.addView(d, lp(dp(62), dp(62)));
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setPadding(dp(14), 0, 0, 0);
+            TextView t = tv(urgent.text, 20, WHITE, 3);
+            t.setMaxLines(2);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            t.setLineSpacing(dp(3), 1f);
+            col.addView(t);
+            TextView w = tv((String) dueLabel(urgent.due)[0], 15, 0xFFD5D6DC, 0);
+            w.setPadding(0, dp(6), 0, 0);
+            col.addView(w);
+            c.addView(col, weight());
+            c.setOnClickListener(v -> itemMenu(urgent));
+            LinearLayout.LayoutParams cl = lp(-1, -2);
+            cl.leftMargin = dp(16); cl.rightMargin = dp(16); cl.bottomMargin = dp(24);
+            box.addView(c, cl);
+        }
+        LinearLayout.LayoutParams l = lp(-1, -2);
+        l.leftMargin = -dp(16); l.rightMargin = -dp(16); l.topMargin = -dp(20); l.bottomMargin = dp(16);
+        list.addView(box, l);
+    }
+
+    private String dday(String due) {
+        try {
+            long d = daysFromToday(new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(due.substring(0, 10)).getTime());
+            return d == 0 ? "오늘" : d > 0 ? "D-" + d : "D+" + (-d);
+        } catch (Exception e) { return "기한"; }
+    }
+
+    private void buildHome() {
+        List<Db.Item> open = Db.get(this).allOpen();
+        sortItems(open);
         int waitingNow = waitingCount();
-        String headline = !open.isEmpty() ? "남은 것 " + open.size() + "개"
-                : waitingNow > 0 ? "정리할 녹음 " + waitingNow + "개" : "다 끝냈어요";
-        head.addView(tv(headline, 26, T1, 3), weight());
-        head.addView(writePill());
-        View gear = iconBox(R.drawable.ic_settings, T3, BG, 40, 22, -1);
-        gear.setOnClickListener(v -> openSettings());
-        gear.setContentDescription("설정");
-        head.addView(gear);
-        list.addView(head);
+        boolean anyMemo = !Db.get(this).memos().isEmpty();
+        if (open.isEmpty()) {
+            homeHeader(-1, waitingNow > 0 ? "정리할 녹음 " + waitingNow + "개" : anyMemo ? "다 끝냈어요" : "반가워요", null);
+        } else {
+            homeHeader(open.size(), null, open.get(0).due != null ? open.get(0) : null);
+        }
 
         if (Prefs.key(this).isEmpty()) list.addView(keyBanner());
         addRunningNotice();
         addAlarmCards();
         addAccessCards();
-        addPeopleChips();
 
         if (open.isEmpty()) {
             if (waitingNow > 0) return; // 대기 카드가 이미 할 일을 알려줘요
-            boolean anyMemo = !Db.get(this).memos().isEmpty();
-            empty(R.drawable.ic_cow, anyMemo ? "남은 게 없어요" : "떠오르면 바로 말해 보세요",
-                    anyMemo ? "새로 생긴 일은 아래 버튼으로 말하거나\n위의 '글로 적기'로 써 두세요." : "아래 버튼이나 홈 화면 위젯을 누르고 말하면\n살 것, 할 일, 보낼 돈으로 알아서 나눠 드려요.\n말하기 어려울 땐 위의 '글로 적기'를 쓰세요.");
+            emptyCow(anyMemo);
             return;
         }
 
-        for (Map.Entry<String, List<Db.Item>> e : by.entrySet()) {
-            List<Db.Item> items = e.getValue();
-            if (items.isEmpty()) continue;
-            sortItems(items);
-            String cat = e.getKey();
-            int[] cc = catColors(cat);
-            LinearLayout g = group();
+        // 분류 칩: 남은 게 있는 분류 먼저
+        Map<String, Integer> n = new LinkedHashMap<>();
+        for (String c : allCats()) n.put(c, 0);
+        for (Db.Item it : open) n.put(it.category, (n.containsKey(it.category) ? n.get(it.category) : 0) + 1);
+        if (homeCat != null && (!n.containsKey(homeCat) || n.get(homeCat) == 0)) homeCat = null;
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setClipToPadding(false);
+        hs.setPadding(dp(16), 0, dp(16), 0);
+        LinearLayout chips = new LinearLayout(this);
+        chips.addView(catChip("전체", open.size(), 0, homeCat == null, () -> { homeCat = null; refresh(); }));
+        for (int pass = 0; pass < 2; pass++)
+            for (Map.Entry<String, Integer> e : n.entrySet()) {
+                boolean has = e.getValue() > 0;
+                if (has != (pass == 0)) continue;
+                String cat = e.getKey();
+                chips.addView(catChip(cat, e.getValue(), catColors(cat)[0], cat.equals(homeCat), has
+                        ? () -> { homeCat = cat.equals(homeCat) ? null : cat; refresh(); }
+                        : () -> go(CAT, cat)));
+            }
+        hs.addView(chips);
+        LinearLayout.LayoutParams hl = lp(-1, -2);
+        hl.leftMargin = -dp(16); hl.rightMargin = -dp(16); hl.bottomMargin = dp(14);
+        list.addView(hs, hl);
 
-            LinearLayout gh = new LinearLayout(this);
-            gh.setGravity(Gravity.CENTER_VERTICAL);
-            gh.setPadding(dp(16), dp(16), dp(14), dp(6));
-            gh.addView(iconBox(catIcon(cat), cc[0], cc[1], 30, 17, 10));
-            TextView name = tv(cat, 17, T1, 3);
-            name.setPadding(dp(10), 0, 0, 0);
-            gh.addView(name, weight());
-            gh.addView(tv(String.valueOf(items.size()), 15, T3, 2));
+        homeRows = true;
+        LinearLayout g = group();
+        g.setBackground(round(WHITE, 26));
+        g.setPadding(0, dp(4), 0, dp(4));
+        boolean first = true;
+        for (Db.Item it : open) {
+            if (homeCat != null && !homeCat.equals(it.category)) continue;
+            if (!first) g.addView(divider(62));
+            first = false;
+            g.addView(itemRow(it, catColors(it.category), false));
+        }
+        list.addView(g);
+        homeRows = false;
+        if (homeCat != null) {
+            String cat = homeCat;
+            LinearLayout more = new LinearLayout(this);
+            more.setGravity(Gravity.CENTER);
+            more.setMinimumHeight(dp(48));
+            more.addView(tv(cat + " 완료한 것 보기", 16, SUB, 2));
             ImageView ch = new ImageView(this);
             ch.setImageResource(R.drawable.ic_chevron);
-            ch.setColorFilter(T4);
-            LinearLayout.LayoutParams cl = lp(dp(20), dp(20));
-            cl.leftMargin = dp(2);
-            gh.addView(ch, cl);
-            gh.setOnClickListener(v -> go(CAT, cat));
-            g.addView(gh);
-
-            int show = Math.min(3, items.size());
-            for (int i = 0; i < show; i++) g.addView(itemRow(items.get(i), cc, false));
-            if (items.size() > show) {
-                TextView more = tv((items.size() - show) + "개 더 보기", 14, T3, 2);
-                more.setPadding(dp(54), dp(4), 0, dp(16));
-                more.setOnClickListener(v -> go(CAT, cat));
-                g.addView(more);
-            } else {
-                View pad = new View(this);
-                g.addView(pad, lp(-1, dp(8)));
-            }
-            list.addView(g);
+            ch.setColorFilter(SUB);
+            more.addView(ch, lp(dp(20), dp(20)));
+            more.setOnClickListener(v -> go(CAT, cat));
+            list.addView(more);
         }
+        addPeopleChips();
+    }
+
+    private View catChip(String name, int count, int dot, boolean on, Runnable run) {
+        LinearLayout c = new LinearLayout(this);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        c.setBackground(round(on ? INK : WHITE, 22));
+        c.setPadding(dp(14), 0, dp(14), 0);
+        if (dot != 0) {
+            View d = new View(this);
+            d.setBackground(oval(count > 0 ? dot : T4));
+            LinearLayout.LayoutParams dl = lp(dp(9), dp(9));
+            dl.rightMargin = dp(7);
+            c.addView(d, dl);
+        }
+        c.addView(tv(count > 0 ? name + " " + count : name, 16, on ? WHITE : count > 0 ? INK : SUB, count > 0 ? 3 : 1));
+        c.setOnClickListener(v -> run.run());
+        LinearLayout.LayoutParams l = lp(-2, dp(44));
+        l.rightMargin = dp(6);
+        c.setLayoutParams(l);
+        return c;
+    }
+
+    /** 남은 게 없을 때: 다 끝냈으면 눈 감고 쉬는 젖소, 처음이면 눈 뜬 젖소 */
+    private void emptyCow(boolean rest) {
+        FrameLayout f = new FrameLayout(this);
+        ImageView side = new ImageView(this);
+        side.setImageResource(R.drawable.art_empty_side);
+        side.setScaleType(ImageView.ScaleType.FIT_XY);
+        f.addView(side, new FrameLayout.LayoutParams(-1, dp(300)));
+        ImageView face = new ImageView(this);
+        face.setImageResource(rest ? R.drawable.art_nap : R.drawable.art_face);
+        f.addView(face, new FrameLayout.LayoutParams(dp(250), dp(250), Gravity.CENTER_HORIZONTAL));
+        LinearLayout.LayoutParams l = lp(-1, dp(300));
+        l.leftMargin = -dp(16); l.rightMargin = -dp(16);
+        list.addView(f, l);
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView t = tv("떠오르면 뿔 달린 버튼을 누르고\n바로 말해 보세요", 19, INK, 3);
+        t.setGravity(Gravity.CENTER);
+        t.setLineSpacing(dp(5), 1f);
+        t.setPadding(0, 0, 0, dp(16));
+        c.addView(t);
+        for (String ex : new String[]{"\"다이소에서 건전지 사기\"", "\"30분 뒤에 알람 맞춰줘\""}) {
+            TextView e = tv(ex, 16, INK, 0);
+            e.setBackground(round(0xFFFFE3E9, 20));
+            e.setPadding(dp(16), dp(11), dp(16), dp(11));
+            LinearLayout.LayoutParams el = lp(-2, -2);
+            el.bottomMargin = dp(8);
+            c.addView(e, el);
+        }
+        LinearLayout.LayoutParams cl = lp(-1, -2);
+        cl.topMargin = -dp(26);
+        list.addView(c, cl);
     }
 
     private void sortItems(List<Db.Item> items) {
@@ -528,6 +728,8 @@ public class MainActivity extends Activity {
         List<Alarms.Alarm> als = Alarms.upcoming(this);
         if (als.isEmpty()) return;
         LinearLayout g = group();
+        boolean onWhite = Db.get(this).allOpen().isEmpty();
+        if (onWhite) g.setBackground(round(BG, 20));
         for (int i = 0; i < als.size(); i++) {
             Alarms.Alarm a = als.get(i);
             if (i > 0) g.addView(divider(60));
@@ -545,7 +747,7 @@ public class MainActivity extends Activity {
                 col.addView(lt);
             }
             row.addView(col, weight());
-            View x = iconBox(R.drawable.ic_close, T3, WHITE, 36, 18, -1);
+            View x = iconBox(R.drawable.ic_close, SUB, onWhite ? BG : WHITE, 44, 20, -1);
             x.setContentDescription("알람 지우기");
             x.setOnClickListener(v -> confirm("이 알람을 지울까요?", Alarms.when(a.at) + (a.label.isEmpty() ? "" : " · " + a.label), "지우기", () -> {
                 Alarms.cancel(this, a.id);
@@ -985,7 +1187,7 @@ public class MainActivity extends Activity {
             ImageView iv = new ImageView(this);
             iv.setImageResource(R.drawable.ic_check);
             iv.setColorFilter(cc[0]);
-            check.addView(iv, new FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER));
+            check.addView(iv, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
             if (pendingFresh) {
                 pendingFresh = false;
                 check.setScaleX(0.5f); check.setScaleY(0.5f);
@@ -995,24 +1197,24 @@ public class MainActivity extends Activity {
             check.setBackground(oval(cc[0]));
             ImageView iv = new ImageView(this);
             iv.setImageResource(R.drawable.ic_check);
-            check.addView(iv, new FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER));
+            check.addView(iv, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
         } else {
             GradientDrawable g = oval(Color.TRANSPARENT);
-            g.setStroke(dp(2), CHECK);
+            g.setStroke(dp(2.5f), 0xFFA9ADB8);
             check.setBackground(g);
         }
         FrameLayout hit = new FrameLayout(this);
-        hit.addView(check, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+        hit.addView(check, new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER));
         hit.setOnClickListener(v -> onCheck(it, r, check, v));
         hit.setContentDescription(it.done ? "완료 취소" : pending ? "한 번 더 누르면 완료" : "완료");
-        LinearLayout.LayoutParams hl = lp(dp(30), dp(36));
-        hl.leftMargin = -dp(3);
-        hl.rightMargin = dp(11);
+        LinearLayout.LayoutParams hl = lp(dp(44), dp(48));
+        hl.leftMargin = -dp(7);
+        hl.rightMargin = dp(7);
         r.addView(hit, hl);
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        TextView t = tv(it.text, 16, it.done ? T4 : T1, 1);
+        TextView t = tv(it.text, 18, it.done ? T4 : INK, 2);
         t.setLineSpacing(dp(3), 1f);
         if (it.done) t.setPaintFlags(t.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
         col.addView(t);
@@ -1032,6 +1234,8 @@ public class MainActivity extends Activity {
             metaColor = (Integer) dl[1];
             strong = metaColor == RED || metaColor == ORANGE;
         }
+        boolean money = !it.done && Prefs.isRole(this, it.category, "money");
+        if (homeRows) metaText = it.category + (money && it.amount != null ? " · " + it.amount : "") + (metaText == null ? "" : " · " + metaText);
         if (detail) {
             Db.Memo src = Db.get(this).memo(it.memoId);
             String rec = src == null ? null : when(src.created);
@@ -1050,7 +1254,7 @@ public class MainActivity extends Activity {
                 mr.addView(ev, el);
             }
             if (metaText != null) {
-                TextView m = tv(metaText, 13, metaColor, strong ? 2 : 0);
+                TextView m = tv(metaText, 14, metaColor == T3 ? SUB : metaColor, strong ? 2 : 0);
                 m.setSingleLine(true);
                 m.setEllipsize(TextUtils.TruncateAt.END);
                 mr.addView(m);
@@ -1059,6 +1263,7 @@ public class MainActivity extends Activity {
         }
         if (!it.done) {
             List<QuickAct> qa = quickActs(it);
+            if (money) qa.removeIf(q -> "송금하기".equals(q.label)); // 오른쪽에 큰 버튼으로
             String rep = Recur.label(it.repeat);
             if (!qa.isEmpty() || rep != null) {
                 LinearLayout ar = new LinearLayout(this);
@@ -1070,7 +1275,21 @@ public class MainActivity extends Activity {
         }
         r.addView(col, weight());
 
-        if (it.amount != null) {
+        if (money) {
+            if (!homeRows && it.amount != null) {
+                TextView am = tv(it.amount, 14, SUB, 2);
+                am.setPadding(0, dp(5), 0, 0);
+                col.addView(am);
+            }
+            TextView send = tv("송금하기", 15, INK, 3);
+            send.setGravity(Gravity.CENTER);
+            send.setBackground(round(PINK, 14));
+            send.setPadding(dp(14), 0, dp(14), 0);
+            send.setOnClickListener(v -> sendMoney(it));
+            LinearLayout.LayoutParams sl = lp(-2, dp(44));
+            sl.leftMargin = dp(8);
+            r.addView(send, sl);
+        } else if (it.amount != null) {
             TextView a = tv(it.amount, 16, it.done ? T4 : T1, 3);
             a.setPadding(dp(12), 0, 0, 0);
             r.addView(a);
@@ -1083,13 +1302,13 @@ public class MainActivity extends Activity {
         LinearLayout c = new LinearLayout(this);
         c.setGravity(Gravity.CENTER_VERTICAL);
         c.setBackground(round(action ? 0xFFE8F3FF : BG, 8));
-        c.setPadding(dp(8), dp(5), dp(10), dp(5));
+        c.setPadding(dp(10), dp(8), dp(12), dp(8));
         int col = action ? 0xFF1B64DA : T3;
         ImageView iv = new ImageView(this);
         iv.setImageResource(icon);
         iv.setColorFilter(col);
-        c.addView(iv, lp(dp(13), dp(13)));
-        TextView t = tv(label, 12, col, 2);
+        c.addView(iv, lp(dp(15), dp(15)));
+        TextView t = tv(label, 14, col, 2);
         t.setPadding(dp(4), 0, 0, 0);
         c.addView(t);
         if (run != null) c.setOnClickListener(v -> run.run());
@@ -1143,7 +1362,7 @@ public class MainActivity extends Activity {
         s.setGravity(Gravity.CENTER_VERTICAL);
         s.setBackground(round(0xF0191F28, 18));
         s.setPadding(dp(16), dp(14), dp(10), dp(14));
-        s.setElevation(dp(8));
+        s.setElevation(dp(12));
         int[] cc = catColors(it.category);
         View ic = iconBox(done ? R.drawable.ic_check : R.drawable.ic_refresh, WHITE, done ? cc[0] : 0xFF4E5968, 32, 16, -1);
         s.addView(ic);
@@ -1172,7 +1391,7 @@ public class MainActivity extends Activity {
             s.addView(see);
         }
         FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        l.leftMargin = dp(14); l.rightMargin = dp(14); l.bottomMargin = dp(104);
+        l.leftMargin = dp(14); l.rightMargin = dp(14); l.bottomMargin = insetBottom + dp(152);
         frame.addView(s, l);
         snack = s;
         s.setTranslationY(dp(30)); s.setAlpha(0f);
@@ -1862,6 +2081,22 @@ public class MainActivity extends Activity {
         pr.addView(pch, lp(dp(20), dp(20)));
         pr.setOnClickListener(v -> { ref[0].dismiss(); placesSheet(null); });
         box.addView(pr);
+
+        // 바탕화면 위젯
+        box.addView(fieldLabel("바탕화면 위젯"));
+        Object[][] ws = {{"녹음 버튼 (1칸)", "누르면 바로 녹음해요", MemoWidget.class},
+                {"남은 것 보기 (2×2칸)", "분류별 남은 개수와 말하기 버튼", ListWidget.class},
+                {"말하기 막대 (4칸)", "말하기와 글로 적기를 한 줄에", BarWidget.class}};
+        for (Object[] wi : ws) {
+            LinearLayout wr = settingRow((String) wi[0], wi[1] + " · 눌러서 추가");
+            wr.setOnClickListener(v -> {
+                android.appwidget.AppWidgetManager am = getSystemService(android.appwidget.AppWidgetManager.class);
+                if (am == null || !am.isRequestPinAppWidgetSupported()
+                        || !am.requestPinAppWidget(new ComponentName(this, (Class<?>) wi[2]), null, null))
+                    Toast.makeText(this, "바탕화면을 길게 눌러 위젯 → 음메에서 추가해 주세요", Toast.LENGTH_LONG).show();
+            });
+            box.addView(wr);
+        }
 
         // 빠른 녹음
         box.addView(fieldLabel("빠른 녹음"));

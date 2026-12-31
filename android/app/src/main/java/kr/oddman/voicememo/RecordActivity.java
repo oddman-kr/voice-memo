@@ -12,7 +12,11 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -26,12 +30,17 @@ public class RecordActivity extends Activity {
     public static final String EXTRA_MODE = "mode";
 
     private final Handler h = new Handler(Looper.getMainLooper());
-    private TextView timer, title, hint, tap;
+    private static final int INK = 0xFF1E1E24;
+    private TextView timer, title, hint, bubble;
+    private CowView cow;
+    private WaveView wave;
+    private float peak = 0f;
+    private int beat = 0;
     private boolean sawRecording = false;
     private boolean wantMeeting = false;
     private boolean cancelArmed = false;
     private long openedAt;
-    private Typeface fR, fM, fS;
+    private Typeface fM, fS, fB;
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
@@ -45,12 +54,24 @@ public class RecordActivity extends Activity {
                 timer.setText(s >= 3600
                         ? String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60)
                         : String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60));
-                timer.setTextColor(left <= 15 ? 0xFFFF5A4E : Color.WHITE);
+                timer.setTextColor(left <= 15 ? 0xFFC2264B : INK);
             } else if (sawRecording || System.currentTimeMillis() - openedAt > 4000) {
                 finish();
                 return;
             }
             h.postDelayed(this, 250);
+        }
+    };
+
+    /** 마이크 소리 크기를 젖소와 파형에 나눠 줘요 */
+    private final Runnable listen = new Runnable() {
+        @Override
+        public void run() {
+            float v = RecordService.level();
+            cow.setLevel(v);
+            peak = Math.max(peak, v);
+            if (RecordService.recording && ++beat % 2 == 0) { wave.push(peak); peak = 0f; }
+            h.postDelayed(this, 60);
         }
     };
 
@@ -61,7 +82,7 @@ public class RecordActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(true);
         else getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        fR = getResources().getFont(R.font.pretendard_regular);
+        fB = getResources().getFont(R.font.pretendard_bold);
         fM = getResources().getFont(R.font.pretendard_medium);
         fS = getResources().getFont(R.font.pretendard_semibold);
         openedAt = System.currentTimeMillis();
@@ -141,68 +162,115 @@ public class RecordActivity extends Activity {
     }
 
     private void applyMode(boolean meeting) {
-        title.setText(meeting ? "● 회의 녹음 중" : "● 듣고 있어요");
-        hint.setText(meeting ? "휴대폰을 테이블 가운데에 두세요\n화면이 꺼져도 계속 녹음돼요 · 최대 3시간"
-                : "살 것, 할 일, 보낼 돈을 편하게 말해 주세요\n'건전지 샀어'처럼 끝낸 것도 말하면 지워져요");
-        tap.setText(meeting ? "가운데를 누르면 끝내고 요약해요" : "가운데를 누르면 저장돼요 · 최대 3분");
+        title.setText(meeting ? "● 회의 녹음 중" : "● 녹음 중");
+        bubble.setText("음메~ 듣고 있어요");
+        hint.setText(meeting ? "휴대폰을 테이블 가운데에 두세요\n화면이 꺼져도 계속 녹음돼요"
+                : "살 것, 할 일, 보낼 돈, 알람\n편하게 말해 주세요 (최대 3분)");
     }
 
+    private TextView button(String s, int bg, boolean line, float sp) {
+        TextView t = text(s, sp, INK, fB);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(bg);
+        g.setCornerRadius(dp(22));
+        if (line) g.setStroke(dp(4), INK);
+        t.setBackground(g);
+        t.setClickable(true);
+        return t;
+    }
+
+    @SuppressWarnings("deprecation")
     private void buildUi() {
-        int bg = 0xFF0E0E10;
-        getWindow().setStatusBarColor(bg);
-        getWindow().setNavigationBarColor(bg);
+        getWindow().setStatusBarColor(Color.WHITE);
+        getWindow().setNavigationBarColor(Color.WHITE);
+
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(Color.WHITE);
+        frame.setFitsSystemWindows(true);
+        ImageView art = new ImageView(this);
+        art.setImageResource(R.drawable.art_rec);
+        art.setScaleType(ImageView.ScaleType.FIT_XY);
+        frame.addView(art, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setBackgroundColor(bg);
-        root.setFitsSystemWindows(true);
-        root.setPadding(dp(24), dp(52), dp(24), dp(28));
+        root.setPadding(dp(20), dp(24), dp(20), dp(24));
+        frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
 
-        title = text("", 16, 0xFFFF5A4E, fS);
+        title = text("", 16, 0xFFC2264B, fB);
         root.addView(title);
 
-        timer = text("0:00", 64, Color.WHITE, fR);
-        timer.setPadding(0, dp(12), 0, dp(12));
+        timer = text("0:00", 60, INK, fB);
+        timer.setFontFeatureSettings("tnum");
+        timer.setPadding(0, dp(6), 0, dp(12));
         root.addView(timer);
 
-        hint = text("", 15, 0x99FFFFFF, fR);
+        bubble = text("", 19, Color.WHITE, fS);
+        GradientDrawable bb = new GradientDrawable();
+        bb.setColor(INK);
+        bb.setCornerRadius(dp(24));
+        bubble.setBackground(bb);
+        bubble.setPadding(dp(22), dp(14), dp(22), dp(14));
+        root.addView(bubble, new LinearLayout.LayoutParams(-2, -2));
+        ImageView tail = new ImageView(this);
+        tail.setImageResource(R.drawable.art_tail);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(dp(24), dp(14));
+        tl.topMargin = -dp(1);
+        root.addView(tail, tl);
+
+        cow = new CowView(this);
+        cow.setContentDescription("듣고 있는 젖소");
+        root.addView(cow, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        wave = new WaveView(this);
+        LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-1, dp(64));
+        wl.leftMargin = dp(20); wl.rightMargin = dp(20); wl.topMargin = dp(6);
+        root.addView(wave, wl);
+
+        hint = text("", 17, INK, fM);
         hint.setLineSpacing(dp(5), 1f);
+        hint.setPadding(0, dp(16), 0, dp(24));
         root.addView(hint);
 
-        PulseView pulse = new PulseView(this);
-        pulse.setOnClickListener(v -> { send(RecordService.ACT_STOP); finish(); });
-        pulse.setContentDescription("저장");
-        root.addView(pulse, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        tap = text("", 14, 0x99FFFFFF, fR);
-        root.addView(tap);
-
-        TextView cancel = text("취소", 16, Color.WHITE, fM);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(0x1AFFFFFF);
-        g.setCornerRadius(dp(26));
-        cancel.setBackground(g);
+        LinearLayout btns = new LinearLayout(this);
+        TextView cancel = button("취소", 0xFFEFEFF2, false, 18);
         cancel.setOnClickListener(v -> {
             if (RecordService.meeting && !cancelArmed) {
                 cancelArmed = true;
-                cancel.setText("한 번 더 누르면 취소");
+                cancel.setText("정말요?");
                 h.postDelayed(() -> { cancelArmed = false; cancel.setText("취소"); }, 3000);
                 return;
             }
             send(RecordService.ACT_CANCEL);
             finish();
         });
-        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(dp(190), dp(52));
-        cl.topMargin = dp(20);
-        root.addView(cancel, cl);
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(dp(104), dp(64));
+        cl.rightMargin = dp(10);
+        btns.addView(cancel, cl);
+        TextView done = button("다 말했어요", 0xFFFFB3C1, true, 20);
+        done.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            send(RecordService.ACT_STOP);
+            finish();
+        });
+        btns.addView(done, new LinearLayout.LayoutParams(0, dp(64), 1));
+        root.addView(btns, new LinearLayout.LayoutParams(-1, -2));
 
-        setContentView(root);
+        setContentView(frame);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = getWindow().getDecorView().getWindowInsetsController();
+            int f = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (c != null) c.setSystemBarsAppearance(f, f);
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+        h.post(listen);
     }
 
     @Override
     protected void onDestroy() {
-        h.removeCallbacks(tick);
+        h.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 }
