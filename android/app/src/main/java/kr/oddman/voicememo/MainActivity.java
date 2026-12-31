@@ -85,13 +85,26 @@ public class MainActivity extends Activity {
 
     // ---------- 도구 ----------
 
-    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    /** 화면 크기 설정: 작게·보통·크게. 글씨와 간격이 같이 바뀌어요 */
+    static final float[] SIZES = {0.8f, 0.9f, 1.15f};
+    static final String[] SIZE_NAMES = {"작게", "보통", "크게"};
+    private float k = SIZES[1];
+    private static boolean reopenSettings = false;
+
+    private int sizeIdx() { return Math.max(0, Math.min(2, getSharedPreferences("ui", MODE_PRIVATE).getInt("size", 1))); }
+
+    private int dp(float v) { return Math.round(v * k * getResources().getDisplayMetrics().density); }
+
+    /** 손가락으로 누르는 곳은 '작게'여도 44dp보다 작아지지 않게 */
+    private int touch(float v) { return Math.max(dp(v), Math.round(44 * getResources().getDisplayMetrics().density)); }
+
+    private float fs(float sp) { return Math.max(Math.min(sp, 12), sp * k); }
 
     /** w: 0=보통 1=중간 2=약간굵게 3=굵게 */
     private TextView tv(String s, float sp, int color, int w) {
         TextView t = new TextView(this);
         t.setText(s);
-        t.setTextSize(sp);
+        t.setTextSize(fs(sp));
         t.setTextColor(color);
         t.setTypeface(w == 3 ? fB : w == 2 ? fS : w == 1 ? fM : fR);
         t.setLetterSpacing(-0.01f);
@@ -254,6 +267,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        k = SIZES[sizeIdx()];
         fR = getResources().getFont(R.font.pretendard_regular);
         fM = getResources().getFont(R.font.pretendard_medium);
         fS = getResources().getFont(R.font.pretendard_semibold);
@@ -284,16 +298,19 @@ public class MainActivity extends Activity {
 
         // 떠 있는 아래 메뉴
         LinearLayout nav = new LinearLayout(this);
-        nav.setBackground(round(WHITE, 36));
+        nav.setBackground(round(WHITE, 30));
         nav.setElevation(dp(8));
         nav.setClickable(true);
         nav.setGravity(Gravity.CENTER_VERTICAL);
         navHome = navItem(R.drawable.ic_list, "정리", () -> go(HOME, null));
         navHist = navItem(R.drawable.ic_history, "기록", () -> go(HIST, null));
         nav.addView(navHome, new LinearLayout.LayoutParams(0, -1, 1));
-        nav.addView(new View(this), lp(dp(96), 1));
+        View say = new View(this); // 젖소 버튼은 메뉴 안에 쏙 들어가고, 누르는 자리는 넓게
+        say.setContentDescription("눌러서 말하기");
+        say.setOnClickListener(v -> startActivity(new Intent(this, RecordActivity.class)));
+        nav.addView(say, new LinearLayout.LayoutParams(dp(96), -1));
         nav.addView(navHist, new LinearLayout.LayoutParams(0, -1, 1));
-        FrameLayout.LayoutParams nl = new FrameLayout.LayoutParams(-1, dp(72), Gravity.BOTTOM);
+        FrameLayout.LayoutParams nl = new FrameLayout.LayoutParams(-1, dp(60), Gravity.BOTTOM);
         nl.leftMargin = dp(16); nl.rightMargin = dp(16);
         frame.addView(nav, nl);
 
@@ -301,21 +318,19 @@ public class MainActivity extends Activity {
         ImageView horns = new ImageView(this);
         horns.setImageResource(R.drawable.art_horns);
         horns.setElevation(dp(9));
-        FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(dp(104), dp(64), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(dp(52), dp(32), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         frame.addView(horns, hl);
         FrameLayout mic = new FrameLayout(this);
         GradientDrawable mg = oval(PINK);
-        mg.setStroke(dp(4), INK);
+        mg.setStroke(dp(2.5f), INK);
         mic.setBackground(mg);
         mic.setElevation(dp(10));
         mic.setOutlineProvider(null);
         ImageView mi = new ImageView(this);
         mi.setImageResource(R.drawable.ic_mic);
         mi.setColorFilter(INK);
-        mic.addView(mi, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
-        mic.setContentDescription("눌러서 말하기");
-        mic.setOnClickListener(v -> startActivity(new Intent(this, RecordActivity.class)));
-        FrameLayout.LayoutParams ml = new FrameLayout.LayoutParams(dp(80), dp(80), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        mic.addView(mi, new FrameLayout.LayoutParams(dp(21), dp(21), Gravity.CENTER));
+        FrameLayout.LayoutParams ml = new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         frame.addView(mic, ml);
 
         Runnable place = () -> {
@@ -323,12 +338,12 @@ public class MainActivity extends Activity {
             sl.height = insetTop;
             statusBg.setLayoutParams(sl);
             nl.bottomMargin = insetBottom + dp(14);
-            hl.bottomMargin = insetBottom + dp(80);
-            ml.bottomMargin = insetBottom + dp(32);
+            hl.bottomMargin = insetBottom + dp(14 + 26);
+            ml.bottomMargin = insetBottom + dp(14 + 3);
             nav.setLayoutParams(nl);
             horns.setLayoutParams(hl);
             mic.setLayoutParams(ml);
-            list.setPadding(dp(16), insetTop + dp(20), dp(16), insetBottom + dp(172));
+            list.setPadding(dp(16), insetTop + dp(20), dp(16), insetBottom + dp(100));
         };
         place.run();
         frame.setOnApplyWindowInsetsListener((v, in) -> {
@@ -342,6 +357,10 @@ public class MainActivity extends Activity {
         lightBars();
         handleIntent(getIntent());
         long nid = b == null ? 0 : b.getLong("note", 0);
+        if (reopenSettings) {
+            reopenSettings = false;
+            frame.post(() -> { if (!isFinishing()) openSettings(); });
+        }
         if (nid > 0) frame.post(() -> { if (!isFinishing()) noteScreen(nid); });
     }
 
@@ -483,7 +502,7 @@ public class MainActivity extends Activity {
 
     private TextView fixed(String t, float size, int color, int w) {
         TextView v = tv(t, size, color, w);
-        v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, size); // 머리글은 자리가 정해져 있어 글씨 크기 설정과 상관없이
+        v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, size * k); // 머리글은 자리가 정해져 있어 글씨 크기 설정과 상관없이
         return v;
     }
 
@@ -506,7 +525,7 @@ public class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(WHITE);
-        float r = count >= 0 ? dp(34) : 0;
+        float r = count >= 0 ? dp(24) : 0;
         bg.setCornerRadii(new float[]{0, 0, 0, 0, r, r, r, r});
         box.setBackground(bg);
 
@@ -521,23 +540,23 @@ public class MainActivity extends Activity {
         btns.addView(gap, lp(dp(8), 1));
         btns.addView(headButton(R.drawable.ic_settings, "설정", this::openSettings));
         FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.TOP);
-        bl.topMargin = dp(24); bl.rightMargin = dp(16);
+        bl.topMargin = dp(20); bl.rightMargin = dp(16);
         f.addView(btns, bl);
-        put(f, fixed(new SimpleDateFormat("M월 d일 EEEE", Locale.KOREAN).format(new Date()), 15, SUB, 1), -2, -2, 22, 34);
+        put(f, fixed(new SimpleDateFormat("M월 d일 EEEE", Locale.KOREAN).format(new Date()), 15, SUB, 1), -2, -2, 22, count >= 0 ? 20 : 34);
 
         if (count >= 0) {
-            put(f, fixed("남은 것", 28, INK, 3), -2, -2, 22, 66);
-            TextView n = fixed(count + "개", count > 99 ? 48 : count > 9 ? 58 : 72, INK, 3);
-            n.setLetterSpacing(-0.04f);
-            put(f, n, -2, -2, 20, count > 9 ? 116 : 106);
+            LinearLayout one = new LinearLayout(this);
+            one.setGravity(Gravity.CENTER_VERTICAL);
+            TextView n = fixed("남은 것 " + count + "개", 29, INK, 3);
+            n.setLetterSpacing(-0.03f);
+            one.addView(n);
             ImageView face = new ImageView(this);
             face.setImageResource(R.drawable.art_face);
-            int size = urgent != null ? 190 : 164;
-            FrameLayout.LayoutParams fl = new FrameLayout.LayoutParams(dp(size), dp(size), Gravity.END | Gravity.TOP);
-            fl.topMargin = dp(urgent != null ? 82 : 62);
-            fl.rightMargin = dp(urgent != null ? 14 : 20);
-            f.addView(face, fl);
-            box.addView(f, lp(-1, dp(urgent != null ? 214 : 226)));
+            LinearLayout.LayoutParams fl = lp(dp(46), dp(46));
+            fl.leftMargin = dp(6);
+            one.addView(face, fl);
+            put(f, one, -2, dp(48), 20, 40);
+            box.addView(f, lp(-1, dp(98)));
         } else {
             TextView t = fixed(title, title.length() > 7 ? 32 : 44, INK, 3);
             t.setLetterSpacing(-0.03f);
@@ -548,31 +567,28 @@ public class MainActivity extends Activity {
         if (urgent != null) {
             LinearLayout c = new LinearLayout(this);
             c.setGravity(Gravity.CENTER_VERTICAL);
-            c.setBackground(round(INK, 26));
-            c.setPadding(dp(16), dp(16), dp(16), dp(16));
-            TextView d = fixed(dday(urgent.due), 20, INK, 3);
+            c.setBackground(round(INK, 16));
+            c.setPadding(dp(10), dp(8), dp(14), dp(8));
+            c.setMinimumHeight(dp(50));
+            TextView d = fixed(dday(urgent.due), 14, INK, 3);
             d.setGravity(Gravity.CENTER);
-            d.setBackground(round(PINK, 20));
-            c.addView(d, lp(dp(62), dp(62)));
-            LinearLayout col = new LinearLayout(this);
-            col.setOrientation(LinearLayout.VERTICAL);
-            col.setPadding(dp(14), 0, 0, 0);
-            TextView t = tv(urgent.text, 20, WHITE, 3);
-            t.setMaxLines(2);
+            d.setBackground(round(PINK, 10));
+            d.setPadding(dp(10), 0, dp(10), 0);
+            d.setMinWidth(dp(46));
+            c.addView(d, lp(-2, dp(32)));
+            TextView t = tv(urgent.text, 17, WHITE, 2);
+            t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.END);
-            t.setLineSpacing(dp(3), 1f);
-            col.addView(t);
-            TextView w = tv((String) dueLabel(urgent.due)[0], 15, 0xFFD5D6DC, 0);
-            w.setPadding(0, dp(6), 0, 0);
-            col.addView(w);
-            c.addView(col, weight());
+            t.setPadding(dp(12), 0, dp(8), 0);
+            c.addView(t, weight());
+            c.addView(tv((String) dueLabel(urgent.due)[0], 14, 0xFFD5D6DC, 0));
             c.setOnClickListener(v -> noteScreen(urgent.id));
             LinearLayout.LayoutParams cl = lp(-1, -2);
-            cl.leftMargin = dp(16); cl.rightMargin = dp(16); cl.bottomMargin = dp(24);
+            cl.leftMargin = dp(16); cl.rightMargin = dp(16); cl.bottomMargin = dp(14);
             box.addView(c, cl);
         }
         LinearLayout.LayoutParams l = lp(-1, -2);
-        l.leftMargin = -dp(16); l.rightMargin = -dp(16); l.topMargin = -dp(20); l.bottomMargin = dp(16);
+        l.leftMargin = -dp(16); l.rightMargin = -dp(16); l.topMargin = -dp(20); l.bottomMargin = dp(12);
         list.addView(box, l);
     }
 
@@ -685,11 +701,11 @@ public class MainActivity extends Activity {
         ImageView side = new ImageView(this);
         side.setImageResource(R.drawable.art_empty_side);
         side.setScaleType(ImageView.ScaleType.FIT_XY);
-        f.addView(side, new FrameLayout.LayoutParams(-1, dp(300)));
+        f.addView(side, new FrameLayout.LayoutParams(-1, dp(240)));
         ImageView face = new ImageView(this);
         face.setImageResource(rest ? R.drawable.art_nap : R.drawable.art_face);
-        f.addView(face, new FrameLayout.LayoutParams(dp(250), dp(250), Gravity.CENTER_HORIZONTAL));
-        LinearLayout.LayoutParams l = lp(-1, dp(300));
+        f.addView(face, new FrameLayout.LayoutParams(dp(200), dp(200), Gravity.CENTER_HORIZONTAL));
+        LinearLayout.LayoutParams l = lp(-1, dp(240));
         l.leftMargin = -dp(16); l.rightMargin = -dp(16);
         list.addView(f, l);
         LinearLayout c = new LinearLayout(this);
@@ -1531,7 +1547,7 @@ public class MainActivity extends Activity {
         hit.addView(check, new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER));
         hit.setOnClickListener(v -> onCheck(it, r, check, v));
         hit.setContentDescription(it.done ? "완료 취소" : pending ? "한 번 더 누르면 완료" : "완료");
-        LinearLayout.LayoutParams hl = lp(dp(44), dp(48));
+        LinearLayout.LayoutParams hl = lp(touch(44), touch(48));
         hl.leftMargin = -dp(7);
         hl.rightMargin = dp(7);
         r.addView(hit, hl);
@@ -1725,7 +1741,7 @@ public class MainActivity extends Activity {
             s.addView(see);
         }
         FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        l.leftMargin = dp(14); l.rightMargin = dp(14); l.bottomMargin = insetBottom + dp(152);
+        l.leftMargin = dp(14); l.rightMargin = dp(14); l.bottomMargin = insetBottom + dp(88);
         frame.addView(s, l);
         snack = s;
         s.setTranslationY(dp(30)); s.setAlpha(0f);
@@ -2241,7 +2257,7 @@ public class MainActivity extends Activity {
         EditText e = new EditText(this);
         e.setText(value);
         e.setHint(hint);
-        e.setTextSize(16);
+        e.setTextSize(fs(16));
         e.setTypeface(fM);
         e.setTextColor(T1);
         e.setHintTextColor(T4);
@@ -2274,7 +2290,7 @@ public class MainActivity extends Activity {
         EditText e = new EditText(this);
         e.setText(value);
         e.setHint(hint);
-        e.setTextSize(sp);
+        e.setTextSize(fs(sp));
         e.setTypeface(f);
         e.setTextColor(INK);
         e.setHintTextColor(0xFF7A808C);
@@ -2435,6 +2451,14 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(tv("설정", 24, T1, 3));
+
+        box.addView(fieldLabel("화면 크기 (글씨와 버튼이 같이 바뀌어요)"));
+        box.addView(pickRow(SIZE_NAMES, new int[]{0, 1, 2}, sizeIdx(), n -> {
+            if (n == sizeIdx()) return;
+            getSharedPreferences("ui", MODE_PRIVATE).edit().putInt("size", n).commit();
+            reopenSettings = true; // 바뀐 크기를 설정 창에서 바로 볼 수 있게
+            recreate();
+        }));
 
         box.addView(fieldLabel("제미나이 API 키"));
         EditText key = input(Prefs.key(this), "AIza로 시작하는 키");

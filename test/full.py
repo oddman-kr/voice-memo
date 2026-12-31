@@ -306,9 +306,17 @@ def memo():
     "메모 고치기·삭제"
     fresh(); [ (tap('알람 지우기'),tap('지우기')) for _ in alarms()]; tap('기록'); write('T_alarm'); done(); n=len(alarms()); tap('기록'); tap('T_alarm*'); shot('18_memo'); tap('고치기',scroll=2); time.sleep(1); sh('input keyevent 123'); sh('input text %sT_x'); tap('고치고 다시 정리하기'); time.sleep(3); ok('메모를 고치고 다시 정리해도 알람이 겹치지 않아요',len(alarms())==n==1,(n,alarms()))
     c=int(sql('select count(*) from memo')); fresh(); tap('기록'); tap('T_alarm*'); tap('메모 삭제',scroll=3); time.sleep(.5); tap('삭제',last=True); time.sleep(1); ok('메모를 지우면 알람도 같이',int(sql('select count(*) from memo'))==c-1 and alarms()==[],(c,alarms()))
+def size():
+    "화면 크기"
+    fresh(); d=lambda:find('풀') or find('분리수거')
+    shot('23_normal'); h={}
+    for w in('작게','크게','보통'):
+        tap('설정'); tap(w); time.sleep(2); ok(f"'{w}'로 바꾸면 설정 창이 그대로 열려 있어요",has('화면 크기*',2)); shot('24_set_'+{'작게':'s','크게':'l','보통':'m'}[w]); back(); time.sleep(.5); n=nodes(); g=find('기록',n); v=find('눌러서 말하기',n); h[w]=(g['b'][3]-g['b'][1],v['b']); shot('25_home_'+{'작게':'s','크게':'l','보통':'m'}[w])
+    ok('크기가 실제로 달라져요',h['작게'][0]<h['보통'][0]<h['크게'][0],h)
+    tap('눌러서 말하기'); time.sleep(2); ok('작아진 젖소 버튼으로 녹음',has('다 말했어요',2)); tap('취소')
 def big():
     "많은 항목·화면"
     write('T_many'); done(); fresh(); shot('19_many'); ok('30개가 한 번에 들어와도 정상',int(sql("select count(*) from item where text like '물건%'"))==30); sh('settings put system font_scale 1.5'); time.sleep(2); fresh(); shot('20_bigfont'); ok('글자를 크게 해도 열려요',has('설정')); tap('설정'); shot('21_bigfont_settings'); back(); sh('settings put system font_scale 1.0'); time.sleep(1); sh('cmd uimode night yes'); fresh(); shot('22_dark'); ok('다크 모드에서도 열려요',has('설정')); sh('cmd uimode night no')
-for f in(setup,nokey,key,actions,check,itemmenu,cal,cats,errors,rec,quick,widgets,brief,alarm1,alarmpop,alarm2,alarm3,memo,big): sect(f)
+for f in(setup,nokey,key,actions,check,itemmenu,cal,cats,errors,rec,quick,widgets,brief,alarm1,alarmpop,alarm2,alarm3,memo,size,big): sect(f)
 cr=adb('logcat','-d','-b','crash'); ok('점검 내내 앱이 꺼진 적 없음',P not in cr,cr[:1500]); anr=sh('logcat -d | grep -i "ANR in '+P+'"'); ok('멈춤(ANR) 없음',not anr.strip(),anr[:300])
 f=[r for r in R if not r[0]]; open('shots/result.txt','w').write('\n'.join(('PASS ' if a else 'FAIL ')+b+('' if a else ' | '+c.replace('\n',' ')) for a,b,c in R)+f'\n합계 {len(R)}개 중 통과 {len(R)-len(f)}\n'+(cr if P in cr else ''))
