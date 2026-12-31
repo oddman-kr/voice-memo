@@ -46,6 +46,8 @@ def has(w,wait=0):
         if k<wait: time.sleep(1)
     return False
 def back(): sh('input keyevent 4'); time.sleep(.7)
+def hide():
+    if 'mInputShown=true' in sh('dumpsys input_method'): back()
 def home(): sh('input keyevent 3'); time.sleep(1)
 def app(extra=''): sh(f'am start -W -n {P}/.MainActivity {extra}'); time.sleep(1.5)
 def fresh(extra=''): sh(f'am force-stop {P}'); app(extra)
@@ -91,8 +93,7 @@ def nokey():
 
 def key():
     "API 키 저장"
-    tap('설정'); tap('AIza로 시작하는 키') or tap('AIza*'); sh('input text TESTKEY123'); back()
-    if not has('설정'): tap('설정')
+    tap('설정'); tap('AIza로 시작하는 키') or tap('AIza*'); sh('input text TESTKEY123'); hide()
     tap('저장',scroll=25); ok('키 저장',('TESTKEY123' in pref('cfg')))
     ok('키를 넣으면 밀린 메모가 자동 정리돼요',done()=='done',last('status||error'))
     ok('보낸 요청에 내 키가 실려요',ailog()[-1]['key']=='TESTKEY123',ailog()[-1:])
@@ -153,12 +154,12 @@ def cal():
 
 def cats():
     "분류 만들기·바꾸기·삭제"
-    fresh(); tap('설정'); tap('분류 만들기·이름 바꾸기',scroll=25); tap('+ 새 분류 만들기',scroll=3); time.sleep(.6); tap('예: 이마트, 회사, 병원'); sh('input text Emart'); back() if not has('저장') else 0
+    fresh(); tap('설정'); tap('분류 만들기·이름 바꾸기',scroll=25); tap('+ 새 분류 만들기',scroll=3); time.sleep(.6); tap('예: 이마트, 회사, 병원'); sh('input text Emart'); hide()
     tap('저장',scroll=3); ok('새 분류 저장','Emart' in pref('cfg')); fresh()
     write('T_newcat'); done(); ok('AI에게 새 분류를 알려줘요',any('Emart' in c for c in ailog()[-1]['cats']),ailog()[-1]); ok('새 분류로 정리',sql("select category from item where text='우유'")=='Emart')
     write('T_badcat'); done(); ok('모르는 분류는 기타로',sql("select category from item where text='이상한 것'")=='기타')
     fresh(); tap('설정'); tap('분류 만들기·이름 바꾸기',scroll=25); tap('Emart',last=True); time.sleep(.6)
-    n=[x for x in nodes() if x['c'].endswith('EditText')][0]; tapn(n); sh('input keyevent 123'); sh('input text 24'); 
+    n=[x for x in nodes() if x['c'].endswith('EditText')][0]; tapn(n); sh('input keyevent 123'); sh('input text 24'); hide()
     tap('저장',scroll=3); ok('이름을 바꾸면 항목도 따라가요',sql("select category from item where text='우유'")=='Emart24',sql("select category from item where text='우유'"))
     fresh(); tap('설정'); tap('분류 만들기·이름 바꾸기',scroll=25); tap('Emart24',last=True); tap('분류 삭제',scroll=3); time.sleep(.5); shot('06_cat_del'); tap('삭제',last=True); time.sleep(.6)
     ok('분류를 지우면 항목은 기타로',sql("select category from item where text='우유'")=='기타' and 'Emart24' not in pref('cfg'),sql("select category from item where text='우유'"))
@@ -252,7 +253,7 @@ def alarm1():
     old=alarms()[0]['sound']
     if tap('Gems') or tap('Pixel Sounds'):
         time.sleep(1.5); shot('13b_picker'); ns=[n for n in nodes() if n['t'] and 400<n['y']<2100]; print('  소리 목록',[n['t'] for n in ns][:8]); ns and tapn(ns[2 if len(ns)>2 else 0]); time.sleep(1); shot('13c_picker')
-        tap('Save') or tap('OK') or tap('Done')
+        tap('SAVE') or tap('Save') or tap('OK') or tap('Done')
         for _ in range(3):
             if has('소리 크기'): break
             back()
