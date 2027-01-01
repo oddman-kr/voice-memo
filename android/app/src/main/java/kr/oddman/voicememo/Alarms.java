@@ -137,7 +137,7 @@ public class Alarms {
                     .put("sound", x.sound == null ? "" : x.sound).put("vol", x.vol).put("vib", x.vib).put("gap", x.gap)
                     .put("times", x.times).put("days", x.days).put("hm", x.hm).put("round", x.round).put("snoozed", x.snoozed).put("edited", x.edited));
         } catch (Exception ignored) { }
-        sp(c).edit().putString("list", a.toString()).apply();
+        sp(c).edit().putString("list", a.toString()).commit(); // 바로 꺼져도 남게
     }
 
     /** 예정된(아직 안 울린) 알람 */

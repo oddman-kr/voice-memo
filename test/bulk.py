@@ -15,6 +15,8 @@ def walk(o):
 def load():
     F=[[dict(walk({k:v for k,v in json.loads(l).items() if k!='memo'}),memo=json.loads(l)['memo'],file=os.path.basename(p)[0]) for l in open(p) if l.strip()] for p in sorted(glob.glob('test/bulk/*.jsonl'))]
     out=[]
+    for f in F:
+        for r in f: r['memo']=r['memo'].replace('\r\n','\n')
     for i in range(max(map(len,F))): out+=[f[i] for f in F if i<len(f)]
     return out
 def nxt(due,r):
@@ -86,7 +88,7 @@ def compare():
         L=exp.setdefault(r['id'],[]); est[r['id']]=(r.get('expect') or {}).get('status','done')
         src=(r['expect'].get('items') or []) if r.get('expect') else r['ai'].get('items',[])
         for i in src:
-            x=dict(cat=i.get('category','기타'),text=trim(str(i.get('text',''))),due=i.get('due') or '',rep=(i.get('repeat') or '') if i.get('due') else '',done=0)
+            x=dict(cat=i.get('category','기타'),text=trim(str(i.get('text',''))).lstrip('\ufeff'),due=i.get('due') or '',rep=(i.get('repeat') or '') if i.get('due') else '',done=0)
             if x['text'] and not any((y['cat'],y['text'],y['due'])==(x['cat'],x['text'],x['due']) for y in L): L.append(x); idx[(r['file'],x['text'])]=(x,L)
         if r.get('expect'): continue
         for a in r['ai'].get('actions',[]):
@@ -122,7 +124,7 @@ def compare():
         for a in (L or [])[:20]:
             if D.datetime.strptime(a['time'],'%Y-%m-%d %H:%M').replace(tzinfo=KST)>BASE+D.timedelta(hours=2): ea[(a['time'],trim(a.get('label','')))]+=1
     lost=ea-al; ok('말한 알람이 하나도 안 빠졌어요',not lost,(sum(lost.values()),'/',sum(ea.values()),list(lost)[:4])); n=len(alarms()); print('알람',n,'개',flush=True)
-    nn=len(re.findall(r'Alarm\{[^\n]*'+re.escape(P)+r'\}[^\n]*\n[^\n]*ALARM_RING',sh('dumpsys alarm'))); ok('폰에 실제로 예약된 알람 수도 같아요',nn==min(n,50),(nn,n))
+    nn=len(re.findall(r'Alarm\{[^\n]*'+re.escape(P)+r'\}[^\n]*\n[^\n]*ALARM_RING',sh('dumpsys alarm'))); nn!=min(n,50) and open('shots/alarm.txt','w').write(json.dumps(alarms(),ensure_ascii=False)+'\n'+sh('dumpsys alarm')); ok('폰에 실제로 예약된 알람 수도 같아요',nn==min(n,50),(nn,n))
     json.dump(dict(diff=st,perf=NOTE,lost=[list(k) for k in lost]),open('shots/bulk.json','w'),ensure_ascii=False,indent=1)
 def ui():
     "400개가 쌓인 채로 쓰기"

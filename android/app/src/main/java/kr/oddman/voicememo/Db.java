@@ -327,6 +327,7 @@ public class Db extends SQLiteOpenHelper {
         try (Cursor c = getReadableDatabase().rawQuery(sql, null)) { return c.moveToFirst() ? c.getInt(0) : 0; }
     }
 
+    public boolean usesEvent(long ev) { return count("SELECT EXISTS(SELECT 1 FROM item WHERE event_id=" + ev + ")") > 0; }
     public boolean anyMemo() { return count("SELECT EXISTS(SELECT 1 FROM memo)") > 0; }
     public boolean anyOpen() { return count("SELECT EXISTS(SELECT 1 FROM item WHERE done=0)") > 0; }
 

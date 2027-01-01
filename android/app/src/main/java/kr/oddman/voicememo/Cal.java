@@ -68,6 +68,20 @@ public class Cal {
     }
 
     /** 기한이 있는 항목을 일정으로 넣고 일정 id를 돌려줘요. 실패하면 0 */
+    /** 일정은 만들었는데 앱이 갑자기 꺼져 항목에 적지 못한 것. 또 만들지 않고 그걸 써요 (같은 일정이 두 개로 남지 않게) */
+    private static long orphan(Context c, ContentResolver cr, ContentValues v) {
+        try (android.database.Cursor q = cr.query(CalendarContract.Events.CONTENT_URI,
+                new String[]{CalendarContract.Events._ID, CalendarContract.Events.RRULE},
+                CalendarContract.Events.CALENDAR_ID + "=? AND " + CalendarContract.Events.TITLE + "=? AND " + CalendarContract.Events.DTSTART + "=? AND "
+                        + CalendarContract.Events.DESCRIPTION + "=? AND " + CalendarContract.Events.DELETED + "=0",
+                new String[]{v.getAsString(CalendarContract.Events.CALENDAR_ID), v.getAsString(CalendarContract.Events.TITLE),
+                        v.getAsString(CalendarContract.Events.DTSTART), v.getAsString(CalendarContract.Events.DESCRIPTION)}, null)) {
+            while (q != null && q.moveToNext())
+                if (java.util.Objects.equals(q.getString(1), v.getAsString(CalendarContract.Events.RRULE)) && !Db.get(c).usesEvent(q.getLong(0))) return q.getLong(0);
+        } catch (RuntimeException ignored) { }
+        return 0;
+    }
+
     public static long addEvent(Context c, Db.Item it, long recordedAt) {
         if (it.due == null || !active(c)) return 0;
         Entry cal = chosen(c);
@@ -103,6 +117,8 @@ public class Cal {
             }
             if (rrule != null) v.put(CalendarContract.Events.RRULE, rrule);
             ContentResolver cr = c.getContentResolver();
+            long left = orphan(c, cr, v);
+            if (left > 0) return left;
             Uri u = cr.insert(CalendarContract.Events.CONTENT_URI, v);
             if (u == null) return 0;
             long eventId = ContentUris.parseId(u);
