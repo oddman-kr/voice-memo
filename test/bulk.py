@@ -38,9 +38,9 @@ def insert(rows):
         if r['kind']=='audio':
             open(f"aud/{r['id']}.aac",'wb').write(('BULK:'+r['id']+':').encode()+b'\0'*3000); path=q(f"/data/data/{P}/files/bulk/{r['id']}.aac"); au=1
         s+=f"insert into memo(path,created,duration,status,kind,transcript) values({path},{now-r.get('age_min',0)*60000},{5000 if au else 0},'pending',{q('text' if r['kind']=='text' else 'memo')},{q(r['memo']) if r['kind']=='text' else 'null'});\n"
-    s+='commit;\n'; open('q.sql','w').write(s); adb('push','q.sql','/data/local/tmp/q.sql')
+    s+='commit;\n'; open('ins.sql','w').write(s); adb('push','ins.sql','/data/local/tmp/ins.sql')
     if au: adb('push','aud/.',f'/data/data/{P}/files/bulk/'); u=sh(f'stat -c %u /data/data/{P}').strip(); sh(f'chown -R {u}:{u} /data/data/{P}/files/bulk; restorecon -R /data/data/{P}/files'); S.run('rm -rf aud',shell=True)
-    a=int(sql('select ifnull(max(id),0) from memo')); e=sh(f'sqlite3 {DB} < /data/local/tmp/q.sql'); b=int(sql('select max(id) from memo'))
+    a=int(sql('select ifnull(max(id),0) from memo')); e=sh(f'sqlite3 {DB} < /data/local/tmp/ins.sql 2>&1'); b=int(sql('select max(id) from memo'))
     if b-a!=len(rows): ok('메모 넣기',False,(a,b,len(rows),e))
     for r,i in zip(rows,range(b-len(rows)+1,b+1)): MID[r['id']]=i
 def batches():
