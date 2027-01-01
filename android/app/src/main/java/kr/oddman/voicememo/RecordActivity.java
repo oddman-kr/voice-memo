@@ -88,7 +88,9 @@ public class RecordActivity extends Activity {
         openedAt = System.currentTimeMillis();
         wantMeeting = "meeting".equals(getIntent().getStringExtra(EXTRA_MODE));
 
-        if (RecordService.recording && isToggle(getIntent())) {
+        if (b != null && b.getBoolean("begun") && !RecordService.recording) { finish(); return; } // 녹음이 끝난 뒤 화면만 되살아난 경우
+        // 화면이 다시 만들어진 것(회전 등)을 '한 번 더 누름'으로 여기지 않게 b == null 일 때만
+        if (b == null && RecordService.recording && isToggle(getIntent())) {
             send(RecordService.ACT_STOP);
             finish();
             return;
@@ -137,7 +139,16 @@ public class RecordActivity extends Activity {
         return i.getComponent() != null && i.getComponent().getClassName().endsWith("QuickRecord");
     }
 
+    private boolean begun = false;
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean("begun", begun || RecordService.recording);
+    }
+
     private void begin() {
+        begun = true;
         openedAt = System.currentTimeMillis();
         Intent i = new Intent(this, RecordService.class)
                 .setAction(RecordService.ACT_START)

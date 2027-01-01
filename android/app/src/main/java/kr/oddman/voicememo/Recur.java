@@ -22,19 +22,24 @@ public class Recur {
         return null;
     }
 
-    public static String rrule(String r) {
+    public static String rrule(String r, int day) {
         if (r == null) return null;
         switch (r) {
             case "daily": return "FREQ=DAILY";
             case "weekly": return "FREQ=WEEKLY";
-            case "monthly": return "FREQ=MONTHLY";
+            case "monthly": return day == 31 ? "FREQ=MONTHLY;BYMONTHDAY=-1" : "FREQ=MONTHLY"; // 31일은 말일로
             case "yearly": return "FREQ=YEARLY";
         }
         return null;
     }
 
-    /** 다음 기한. 오늘보다 뒤가 될 때까지 넘겨요 */
-    public static String next(String due, String r) {
+    /** 기한의 날짜(일). 매달 31일이 2월을 지나도 31일로 돌아오게 따로 기억해요 */
+    public static int dayOf(String due) {
+        try { return Integer.parseInt(due.substring(8, 10)); } catch (Exception e) { return 0; }
+    }
+
+    /** 다음 기한. 오늘보다 뒤가 될 때까지 넘겨요. day: 처음 정한 날짜(일) */
+    public static String next(String due, String r, int day) {
         if (due == null || !valid(r)) return null;
         try {
             boolean hasTime = due.length() >= 16;
@@ -51,6 +56,8 @@ public class Recur {
                     case "monthly": c.add(Calendar.MONTH, 1); break;
                     default: c.add(Calendar.YEAR, 1); break;
                 }
+                if (day > 28 && ("monthly".equals(r) || "yearly".equals(r)))
+                    c.set(Calendar.DAY_OF_MONTH, Math.min(day, c.getActualMaximum(Calendar.DAY_OF_MONTH)));
             } while (c.getTimeInMillis() < todayStart && ++guard < 1000);
             return f.format(c.getTime());
         } catch (Exception e) {

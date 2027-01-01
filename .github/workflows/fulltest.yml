@@ -5,6 +5,7 @@ on:
     inputs:
       api: { description: "안드로이드 API", default: "[34, 36]", type: string }
       only: { description: "일부만 (예: setup,nokey,key)", default: "", type: string }
+      script: { description: "full 또는 bulk", default: "full", type: string }
 
 permissions:
   contents: write
@@ -12,7 +13,7 @@ permissions:
 jobs:
   full:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
@@ -44,11 +45,11 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: ONLY="${{ inputs.only }}" bash -c "(python3 test/mock_ai.py > mock.log 2>&1 &) ; sleep 25; python3 test/full.py"
+          script: ONLY="${{ inputs.only }}" bash -c "(python3 test/mock_ai.py > mock.log 2>&1 &) ; sleep 25; python3 test/${{ inputs.script }}.py"
       - name: 결과 올리기
         if: always()
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           cd shots; tar czf ../shots-${{ matrix.api }}.tgz . ; cat result.txt || true; cd ..
-          gh release delete fulltest-${{ matrix.api }} -y --cleanup-tag || true
-          gh release create fulltest-${{ matrix.api }} shots-${{ matrix.api }}.tgz --title "전체 점검 (안드로이드 API ${{ matrix.api }})" --notes "자동 점검 결과" --prerelease
+          gh release delete ${{ inputs.script }}test-${{ matrix.api }} -y --cleanup-tag || true
+          gh release create ${{ inputs.script }}test-${{ matrix.api }} shots-${{ matrix.api }}.tgz --title "전체 점검 (안드로이드 API ${{ matrix.api }})" --notes "자동 점검 결과" --prerelease

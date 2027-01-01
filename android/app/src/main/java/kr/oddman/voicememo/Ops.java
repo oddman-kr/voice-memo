@@ -7,13 +7,16 @@ public class Ops {
     public static void setDone(Context c, Db.Item it, boolean done) {
         Db db = Db.get(c);
         if (done && !it.done && it.repeat != null) {
-            String next = Recur.next(it.due, it.repeat);
+            String next = Recur.next(it.due, it.repeat, it.day);
             if (next != null) {
                 Db.Item n = new Db.Item();
                 n.memoId = it.memoId;
                 n.category = it.category;
                 n.text = it.text;
+                n.orig = it.orig;
+                n.edited = true;
                 n.due = next;
+                n.day = it.day;
                 n.amount = it.amount;
                 n.person = it.person;
                 n.repeat = it.repeat;
@@ -21,19 +24,18 @@ public class Ops {
                 n.note = it.note;
                 n.eventId = it.eventId;
                 n.created = System.currentTimeMillis();
-                db.insertItem(n);
+                db.setNextId(it.id, db.insertItem(n));
                 db.setEventId(it.id, 0);
             }
         }
         if (!done && it.repeat != null) {
             // 되돌리기: 완료할 때 만들어 둔 다음 번 항목을 지우고 캘린더 일정도 돌려받아요 (두 개로 남지 않게)
-            String next = Recur.next(it.due, it.repeat);
-            for (Db.Item n : db.itemsOfMemo(it.memoId)) {
-                if (n.id <= it.id || n.done || !it.repeat.equals(n.repeat) || !it.text.equals(n.text) || next == null || !next.equals(n.due)) continue;
+            Db.Item now = db.item(it.id), n = now == null || now.nextId == 0 ? null : db.item(now.nextId);
+            if (n != null && !n.done) {
                 if (n.eventId > 0) db.setEventId(it.id, n.eventId);
                 db.deleteItem(n.id);
-                break;
             }
+            db.setNextId(it.id, 0);
         }
         db.setDone(it.id, done);
         Places.refreshSoon(c);
@@ -48,11 +50,14 @@ public class Ops {
         Db db = Db.get(c);
         if (text != null && !text.isEmpty()) { db.editItem(it.id, text); it.text = text; }
         if (due != null) { db.setDue(it.id, due); it.due = due; }
-        if (it.eventId > 0 || (due != null && Cal.active(c))) {
-            Cal.deleteEvent(c, it.eventId);
+        if (due != null) it.day = Recur.dayOf(due);
+        if (it.due != null && !it.done && Cal.active(c)) { // 캘린더 연동을 꺼 뒀으면 기존 일정은 그대로 둬요
             long ev = Cal.addEvent(c, it, System.currentTimeMillis());
-            db.setEventId(it.id, ev);
-            it.eventId = ev;
+            if (ev > 0) {
+                Cal.deleteEvent(c, it.eventId);
+                db.setEventId(it.id, ev);
+                it.eventId = ev;
+            }
         }
     }
 }

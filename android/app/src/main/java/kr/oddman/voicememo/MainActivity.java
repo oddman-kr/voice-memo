@@ -61,7 +61,7 @@ public class MainActivity extends Activity {
     private View snack;
     static final int HOME = 0, CAT = 1, HIST = 2;
     static final int REQ_CAL = 7, REQ_LOC = 8, REQ_BG = 9;
-    static final Pattern PHONE = Pattern.compile("0\\d{1,2}-?\\d{3,4}-?\\d{4}");
+    static final Pattern PHONE = Pattern.compile("(?<![\\d-])0\\d{1,2}-?\\d{3,4}-?\\d{4}(?![\\d-])");
     private String pendingPlaceCat = null;
 
     static final int BG = 0xFFF2F3F5, WHITE = 0xFFFFFFFF, T1 = 0xFF191F28, T2 = 0xFF4E5968, T3 = 0xFF8B95A1,
@@ -90,6 +90,7 @@ public class MainActivity extends Activity {
     static final String[] SIZE_NAMES = {"작게", "보통", "크게"};
     private float k = SIZES[1];
     private static boolean reopenSettings = false;
+    private static String keyDraft;
 
     private int sizeIdx() { return Math.max(0, Math.min(2, getSharedPreferences("ui", MODE_PRIVATE).getInt("size", 1))); }
 
@@ -275,6 +276,7 @@ public class MainActivity extends Activity {
         if (b != null) {
             screen = b.getInt("screen", HOME);
             catName = b.getString("cat");
+            homeCat = b.getString("homeCat");
         }
 
         Window w = getWindow();
@@ -355,7 +357,13 @@ public class MainActivity extends Activity {
 
         setContentView(frame);
         lightBars();
-        handleIntent(getIntent());
+        if (b == null) handleIntent(getIntent()); // 되살아난 화면이면 위젯 동작을 되풀이하지 않아요
+        else if (b.getLong("writing", -1) >= 0) {
+            long wid = b.getLong("writing");
+            frame.post(() -> { if (!isFinishing()) textMemoSheet(wid == 0 ? null : Db.get(this).memo(wid)); });
+        }
+        noteFirst = b == null ? null : b.getString("noteFirst");
+        scroll.getViewTreeObserver().addOnScrollChangedListener(this::loadMore);
         long nid = b == null ? 0 : b.getLong("note", 0);
         if (reopenSettings) {
             reopenSettings = false;
@@ -421,6 +429,7 @@ public class MainActivity extends Activity {
         catName = cat;
         stopPlayer();
         refresh();
+        shown = PAGE;
         scroll.scrollTo(0, 0);
     }
 
@@ -437,6 +446,9 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(out);
         out.putInt("screen", screen);
         out.putString("cat", catName);
+        out.putString("homeCat", homeCat);
+        out.putLong("writing", writing);
+        out.putString("noteFirst", noteId == 0 ? null : noteFirst);
         out.putLong("note", noteId);
     }
 
@@ -445,15 +457,17 @@ public class MainActivity extends Activity {
         super.onResume();
         UiBus.listener = this::refresh;
         if (!Prefs.key(this).isEmpty()) {
-            for (Db.Memo m : Db.get(this).memos())
-                if ("pending".equals(m.status) || "nokey".equals(m.status) || "waiting".equals(m.status)
-                        || Classifier.retryable(m)) Classifier.enqueue(this, m.id);
+            List<Db.Memo> late = Db.get(this).unfinished();
+            late.removeIf(m -> !("pending".equals(m.status) || "nokey".equals(m.status) || "waiting".equals(m.status) || Classifier.retryable(m)));
+            Classifier.enqueueAll(this, late);
         }
         Ads.init(this);
         MemoWidget.updateAll(this);
         Brief.schedule(this);
         Places.registerAll(this);
         AlarmPlayer.recover(this);
+        Cal.fill(this, null);
+        new Thread(() -> Alarms.rearmAll(getApplicationContext()), "rearm").start(); // 강제 종료 뒤에는 폰이 예약을 지워요
         // 알림이 꺼져 있어 알람 화면이 못 떴어도, 앱을 열면 끌 수 있게
         if (AlarmService.ringing != 0) startActivity(Alarms.screen(this, AlarmService.ringing));
         refresh();
@@ -475,17 +489,19 @@ public class MainActivity extends Activity {
         stopPlayer();
         stopPreview();
         if (noteSave != null) noteSave.run();
+        if (draftSave != null) draftSave.run();
     }
 
     private void refresh() {
         paintNav(navHome, screen != HIST);
         paintNav(navHist, screen == HIST);
         list.removeAllViews();
+        more = null;
         homeRows = false;
         int top = BG, body = BG;
         if (screen != CAT && screen != HIST) {
             top = WHITE;
-            if (Db.get(this).allOpen().isEmpty()) body = WHITE;
+            if (!Db.get(this).anyOpen()) body = WHITE;
         }
         statusBg.setBackgroundColor(top);
         frame.setBackgroundColor(body);
@@ -602,7 +618,7 @@ public class MainActivity extends Activity {
         List<Db.Item> open = Db.get(this).allOpen();
         sortItems(open);
         int waitingNow = waitingCount();
-        boolean anyMemo = !Db.get(this).memos().isEmpty();
+        boolean anyMemo = Db.get(this).anyMemo();
         if (open.isEmpty()) {
             homeHeader(-1, waitingNow > 0 ? "정리할 녹음 " + waitingNow + "개" : anyMemo ? "다 끝냈어요" : "반가워요", null);
         } else {
@@ -641,6 +657,8 @@ public class MainActivity extends Activity {
                         : () -> go(CAT, cat)));
             }
         hs.addView(chips);
+        hs.post(() -> hs.scrollTo(chipX, 0)); // 새로 그려도 보던 칩 자리 그대로
+        hs.setOnScrollChangeListener((v, x, y, ox, oy) -> chipX = x);
         LinearLayout.LayoutParams hl = lp(-1, -2);
         hl.leftMargin = -dp(16); hl.rightMargin = -dp(16); hl.bottomMargin = dp(14);
         list.addView(hs, hl);
@@ -649,15 +667,16 @@ public class MainActivity extends Activity {
         LinearLayout g = group();
         g.setBackground(round(WHITE, 26));
         g.setPadding(0, dp(4), 0, dp(4));
-        boolean first = true;
-        for (Db.Item it : open) {
-            if (homeCat != null && !homeCat.equals(it.category)) continue;
-            if (!first) g.addView(divider(62));
-            first = false;
-            g.addView(itemRow(it, catColors(it.category), false));
-        }
+        List<Db.Item> show = new ArrayList<>();
+        for (Db.Item it : open) if (homeCat == null || homeCat.equals(it.category)) show.add(it);
         list.addView(g);
         homeRows = false;
+        paged(show.size(), i -> {
+            if (i > 0) g.addView(divider(62));
+            homeRows = true;
+            g.addView(itemRow(show.get(i), catColors(show.get(i).category), false));
+            homeRows = false;
+        });
         if (homeCat != null) {
             String cat = homeCat;
             LinearLayout more = new LinearLayout(this);
@@ -671,6 +690,29 @@ public class MainActivity extends Activity {
             more.setOnClickListener(v -> go(CAT, cat));
             list.addView(more);
         }
+    }
+
+    /** 메모가 수백 개여도 멈추지 않게: 처음엔 조금만 그리고, 아래로 내리면 이어서 그려요 */
+    private static final int PAGE = 40;
+    private int shown = PAGE, chipX = 0;
+    private Runnable more;
+
+    private void paged(int total, IntConsumer row) {
+        int first = Math.min(total, shown);
+        for (int i = 0; i < first; i++) row.accept(i);
+        if (first >= total) return;
+        final int[] at = {first};
+        more = () -> {
+            int end = Math.min(total, at[0] + PAGE);
+            while (at[0] < end) row.accept(at[0]++);
+            shown = end;
+            if (end >= total) more = null;
+        };
+    }
+
+    private void loadMore() {
+        if (more == null || list.getHeight() == 0) return;
+        if (scroll.getScrollY() + scroll.getHeight() * 2 > list.getHeight()) { Runnable r = more; ui.post(() -> { if (more == r) r.run(); }); }
     }
 
     private View catChip(String name, int count, int dot, boolean on, Runnable run) {
@@ -738,19 +780,22 @@ public class MainActivity extends Activity {
 
     private int waitingCount() {
         int n = 0;
-        for (Db.Memo m : Db.get(this).memos()) if ("waiting".equals(m.status) && !Classifier.isRunning(m.id)) n++;
+        for (Db.Memo m : Db.get(this).unfinished()) if ("waiting".equals(m.status) && !Classifier.isRunning(m.id)) n++;
         return n;
     }
 
     /** 정리 대기 카드, 이용권 상태, 무료 남은 횟수 */
     /** 말로 맞춘 알람: 예정된 것을 보여주고 지울 수 있게 */
+    private boolean allAlarms = false;
+
     private void addAlarmCards() {
         List<Alarms.Alarm> als = Alarms.upcoming(this);
         if (als.isEmpty()) return;
         LinearLayout g = group();
-        boolean onWhite = Db.get(this).allOpen().isEmpty();
+        boolean onWhite = !Db.get(this).anyOpen();
         if (onWhite) g.setBackground(round(BG, 20));
-        for (int i = 0; i < als.size(); i++) {
+        int alarmN = allAlarms || als.size() <= 4 ? als.size() : 3;
+        for (int i = 0; i < alarmN; i++) {
             Alarms.Alarm a = als.get(i);
             if (i > 0) g.addView(divider(60));
             LinearLayout row = new LinearLayout(this);
@@ -779,6 +824,14 @@ public class MainActivity extends Activity {
             row.addView(x);
             row.setOnClickListener(v -> alarmSheet(a, false));
             g.addView(row);
+        }
+        if (als.size() > 4) {
+            TextView am = tv(allAlarms ? "알람 접기" : "알람 " + (als.size() - 3) + "개 더 보기", 15, SUB, 2);
+            am.setGravity(Gravity.CENTER);
+            am.setMinimumHeight(touch(44));
+            am.setOnClickListener(v -> { allAlarms = !allAlarms; refresh(); });
+            g.addView(divider(0));
+            g.addView(am, lp(-1, touch(44)));
         }
         if (!Alarms.canPopUp(this)) {
             g.addView(divider(0));
@@ -1078,6 +1131,7 @@ public class MainActivity extends Activity {
                 a.at = cur.at;
                 a.round = cur.round;
             }
+            a.edited = true;
             Alarms.update(this, a);
             Toast.makeText(this, Alarms.when(a.at) + "에 울려요", Toast.LENGTH_SHORT).show();
             refresh();
@@ -1131,7 +1185,7 @@ public class MainActivity extends Activity {
             list.addView(c, l);
         }
         int failed = 0;
-        for (Db.Memo m : Db.get(this).memos()) if ("error".equals(m.status) && !Classifier.isRunning(m.id)) failed++;
+        for (Db.Memo m : Db.get(this).unfinished()) if ("error".equals(m.status) && !Classifier.isRunning(m.id)) failed++;
         if (failed > 0) {
             LinearLayout c = new LinearLayout(this);
             c.setGravity(Gravity.CENTER_VERTICAL);
@@ -1141,8 +1195,8 @@ public class MainActivity extends Activity {
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
             col.setPadding(dp(12), 0, 0, 0);
-            col.addView(tv("정리하지 못한 녹음 " + failed + "개", 15, RED, 3));
-            TextView s3 = tv("녹음은 안전해요. 기록에서 눌러 다시 시도하세요", 13, T2, 0);
+            col.addView(tv("정리하지 못한 메모 " + failed + "개", 15, RED, 3));
+            TextView s3 = tv("내용은 안전해요. 기록에서 다시 정리할 수 있어요", 13, T2, 0);
             s3.setPadding(0, dp(4), 0, 0);
             col.addView(s3);
             c.addView(col, weight());
@@ -1310,8 +1364,7 @@ public class MainActivity extends Activity {
     }
 
     private void addRunningNotice() {
-        int running = 0;
-        for (Db.Memo m : Db.get(this).memos()) if (Classifier.isRunning(m.id)) running++;
+        int running = Classifier.running();
         if (running == 0) return;
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -1319,7 +1372,7 @@ public class MainActivity extends Activity {
         r.setPadding(dp(16), dp(14), dp(16), dp(14));
         ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
         r.addView(pb, lp(dp(18), dp(18)));
-        TextView t = tv("방금 녹음을 정리하고 있어요", 15, T2, 1);
+        TextView t = tv(running > 1 ? "메모 " + running + "개를 정리하고 있어요" : "방금 메모를 정리하고 있어요", 15, T2, 1);
         t.setPadding(dp(12), 0, 0, 0);
         r.addView(t);
         LinearLayout.LayoutParams l = lp(-1, -2);
@@ -1431,11 +1484,12 @@ public class MainActivity extends Activity {
 
     private void sendMoney(Db.Item it) {
         if (it.amount != null) {
-            String digits = it.amount.replaceAll("[^0-9]", "");
+            long won = Norm.won(it.amount); // 확실한 금액만 복사해요
+            String digits = won > 0 ? String.valueOf(won) : "";
             ClipboardManager cm = getSystemService(ClipboardManager.class);
             if (cm != null && !digits.isEmpty()) {
                 cm.setPrimaryClip(ClipData.newPlainText("금액", digits));
-                Toast.makeText(this, it.amount + " 복사했어요", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, String.format(Locale.ROOT, "%,d원", won) + " 복사했어요", Toast.LENGTH_SHORT).show();
             }
         }
         sheetMenu("어느 앱으로 보낼까요?", new String[]{"토스", "카카오페이"}, new int[]{T1, T1}, null, w -> {
@@ -1500,6 +1554,8 @@ public class MainActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         TextView t = tv(it.text, 18, it.done ? T4 : INK, 2);
         t.setLineSpacing(dp(3), 1f);
+        t.setMaxLines(3);
+        t.setEllipsize(TextUtils.TruncateAt.END);
         if (it.done) t.setPaintFlags(t.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
         col.addView(t);
         if (pending) {
@@ -1585,6 +1641,9 @@ public class MainActivity extends Activity {
         } else if (it.amount != null) {
             TextView a = tv(it.amount, 16, it.done ? T4 : T1, 3);
             a.setPadding(dp(12), 0, 0, 0);
+            a.setMaxWidth(dp(130));
+            a.setMaxLines(2);
+            a.setEllipsize(TextUtils.TruncateAt.END);
             r.addView(a);
         }
         r.setOnClickListener(v -> noteScreen(it.id));
@@ -1760,27 +1819,28 @@ public class MainActivity extends Activity {
             empty(R.drawable.ic_history, "아직 메모가 없어요", "가운데 버튼을 누르고 말하거나 '글로 적기'로 써 보세요.");
             return;
         }
-        String curDay = null;
-        LinearLayout g = null;
-        for (Db.Memo m : memos) {
+        Map<Long, Integer> counts = Db.get(this).itemCounts();
+        final String[] curDay = {null};
+        final LinearLayout[] g = {null};
+        paged(memos.size(), i -> {
+            Db.Memo m = memos.get(i);
             String day = dayName(m.created);
-            if (!day.equals(curDay)) {
-                curDay = day;
+            if (!day.equals(curDay[0])) {
+                curDay[0] = day;
                 list.addView(section(day));
-                g = group();
-                g.setPadding(0, dp(4), 0, dp(4));
-                list.addView(g);
+                g[0] = group();
+                g[0].setPadding(0, dp(4), 0, dp(4));
+                list.addView(g[0]);
             } else {
-                g.addView(divider(66));
+                g[0].addView(divider(66));
             }
-            g.addView(memoRow(m));
-        }
+            g[0].addView(memoRow(m, counts.getOrDefault(m.id, 0)));
+        });
     }
 
-    private View memoRow(Db.Memo m) {
+    private View memoRow(Db.Memo m, int count) {
         boolean running = Classifier.isRunning(m.id);
         boolean error = !running && "error".equals(m.status);
-        int count = Db.get(this).itemsOfMemo(m.id).size();
 
         LinearLayout r = new LinearLayout(this);
         r.setPadding(dp(16), dp(14), dp(16), dp(14));
@@ -1814,7 +1874,7 @@ public class MainActivity extends Activity {
         String head;
         int headColor = T1;
         if (m.meeting() && m.title != null) head = m.title;
-        else if (m.transcript != null && !m.transcript.isEmpty()) head = m.transcript;
+        else if (m.transcript != null && !m.transcript.isEmpty()) head = m.transcript.length() > 300 ? m.transcript.substring(0, 300) : m.transcript;
         else if ("done".equals(m.status) && count > 0) head = itemsSummary(Db.get(this).itemsOfMemo(m.id));
         else if ("done".equals(m.status)) { head = "정리할 내용이 없었어요"; headColor = T2; }
         else if (m.meeting() && !error && !running) { head = "회의 녹음"; headColor = T2; }
@@ -1830,7 +1890,7 @@ public class MainActivity extends Activity {
 
         String tail;
         if (running) tail = "정리 중…";
-        else if (error) tail = "눌러서 다시 시도";
+        else if (error) tail = m.error == null ? "정리하지 못했어요" : m.error;
         else if ("nokey".equals(m.status)) tail = "API 키를 넣으면 정리돼요";
         else if ("pending".equals(m.status)) tail = "정리 대기 중";
         else if ("waiting".equals(m.status)) tail = "정리 대기 · 눌러서 정리하기";
@@ -1842,7 +1902,7 @@ public class MainActivity extends Activity {
         r.addView(col, weight());
 
         boolean waitingRow = !running && "waiting".equals(m.status);
-        r.setOnClickListener(v -> { if (error) reclassify(m); else if (waitingRow) passSheet(); else memoSheet(m); });
+        r.setOnClickListener(v -> { if (waitingRow) passSheet(); else memoSheet(m); });
         return r;
     }
 
@@ -1894,7 +1954,12 @@ public class MainActivity extends Activity {
         TextView sub = tv("쓰고 저장하면 말로 한 메모처럼 알아서 나눠 드려요.", 14, T3, 0);
         sub.setPadding(0, dp(6), 0, 0);
         box.addView(sub);
-        EditText e = input(edit == null ? "" : (edit.transcript == null ? "" : edit.transcript),
+        // 쓰다 만 글은 창이 닫혀도 남아 있어요
+        android.content.SharedPreferences dsp = getSharedPreferences("draft", MODE_PRIVATE);
+        final String dk = edit == null ? "new" : "m" + edit.id, orig = edit == null || edit.transcript == null ? "" : edit.transcript;
+        String kept = dsp.getString(dk, null);
+        if (kept != null && !kept.equals(orig)) sub.setText("쓰다 만 글을 이어서 쓸 수 있어요.");
+        EditText e = input(kept != null ? kept : orig,
                 "예: 다이소에서 건전지랑 수세미 사기, 금요일까지 보고서 내기, 엄마한테 5만원 보내기");
         e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         e.setTypeface(fM);
@@ -1913,7 +1978,6 @@ public class MainActivity extends Activity {
         save.setOnClickListener(v -> {
             String txt = e.getText().toString().trim();
             if (txt.isEmpty()) { Toast.makeText(this, "내용을 적어 주세요", Toast.LENGTH_SHORT).show(); return; }
-            if (txt.length() > 2000) txt = txt.substring(0, 2000);
             long id;
             if (edit == null) {
                 id = Db.get(this).addTextMemo(txt, System.currentTimeMillis());
@@ -1921,6 +1985,8 @@ public class MainActivity extends Activity {
                 id = edit.id;
                 Db.get(this).setTranscript(id, txt);
             }
+            draftSave = null;
+            dsp.edit().remove(dk).apply();
             ref[0].dismiss();
             if (Prefs.key(this).isEmpty()) Db.get(this).setStatus(id, "nokey", null);
             else Classifier.enqueue(this, id);
@@ -1931,7 +1997,19 @@ public class MainActivity extends Activity {
         if (ref[0].getWindow() != null)
             ref[0].getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         e.requestFocus();
+        writing = edit == null ? 0 : edit.id;
+        Runnable keep = () -> {
+            String now = e.getText().toString();
+            if (now.trim().isEmpty() || now.equals(orig)) dsp.edit().remove(dk).apply(); else dsp.edit().putString(dk, now).apply();
+        };
+        draftSave = keep;
+        Dialog me = ref[0];
+        me.setOnDismissListener(x -> { if (draftSave == keep) { keep.run(); draftSave = null; } writing = -1; });
     }
+
+    /** 글 메모를 쓰는 중: 0이면 새 메모, 양수면 고치는 메모, -1이면 안 쓰는 중 */
+    private long writing = -1;
+    private Runnable draftSave;
 
     private void memoSheet(Db.Memo m) {
         LinearLayout box = new LinearLayout(this);
@@ -1941,6 +2019,13 @@ public class MainActivity extends Activity {
         TextView d = tv(m.typed() ? "글로 쓴 메모" : (m.meeting() ? "회의 · " + dayName(m.created) + " " + clock(m.created) + " · " : "") + dur(m.duration) + " 녹음", 14, T3, 0);
         d.setPadding(0, dp(6), 0, 0);
         box.addView(d);
+
+        if ("error".equals(m.status) && m.error != null) {
+            TextView er = tv(m.error, 15, RED, 1);
+            er.setLineSpacing(dp(4), 1f);
+            er.setPadding(0, dp(14), 0, 0);
+            box.addView(er);
+        }
 
         if (m.summary != null) {
             TextView sm = tv(m.summary, 15, T1, 0);
@@ -2164,7 +2249,9 @@ public class MainActivity extends Activity {
             row.setOnClickListener(v -> { ref[0].dismiss(); onPick.accept(idx); });
             box.addView(row, lp(-1, dp(54)));
         }
-        ref[0] = sheet(box);
+        ScrollView sv = new ScrollView(this); // 메뉴가 길어도 아래까지 누를 수 있게
+        sv.addView(box);
+        ref[0] = sheet(sv);
     }
 
     private void confirm(String title, String body, String yes, Runnable onYes) {
@@ -2219,6 +2306,8 @@ public class MainActivity extends Activity {
     // ---------- 항목 한 개를 메모처럼 열어 적기 ----------
 
     private long noteId = 0;
+    /** 열었을 때의 제목 (화면이 다시 만들어져도 기억) */
+    private String noteFirst;
     /** 열려 있는 메모를 지금 저장 (앱을 나가거나 닫을 때) */
     private Runnable noteSave, noteClose;
     private Dialog noteDialog;
@@ -2326,9 +2415,12 @@ public class MainActivity extends Activity {
         root.addView(foot);
 
         final String[] saved = {it.text, it.note == null ? "" : it.note};
-        final String first = it.text;
+        if (noteFirst == null) noteFirst = it.text;
+        final String first = noteFirst;
         Runnable save = () -> {
             String t = title.getText().toString().replace('\n', ' ').trim(), n = body.getText().toString();
+            boolean dirty = !t.isEmpty() && !t.equals(saved[0]) || !n.equals(saved[1]);
+            if (dirty) Db.get(this).ensureItem(it);
             if (!t.isEmpty() && !t.equals(saved[0])) { Db.get(this).editItem(id, t); saved[0] = t; }
             if (!n.equals(saved[1])) { Db.get(this).setNote(id, n); saved[1] = n; }
         };
@@ -2380,6 +2472,7 @@ public class MainActivity extends Activity {
             save.run();
             noteSave = null;
             noteId = 0;
+            noteFirst = null;
             noteClose = null;
             Db.Item now = Db.get(this).item(id);
             if (now != null && !now.text.equals(first)) Ops.update(this, now, null, now.text); // 캘린더 일정 이름도 같이
@@ -2405,7 +2498,12 @@ public class MainActivity extends Activity {
         }));
 
         box.addView(fieldLabel("제미나이 API 키"));
-        EditText key = input(Prefs.key(this), "AIza로 시작하는 키");
+        EditText key = input(keyDraft != null ? keyDraft : Prefs.key(this), "AIza로 시작하는 키");
+        key.addTextChangedListener(new android.text.TextWatcher() { // 저장 전에 창이 다시 열려도 넣은 키가 남게
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) { keyDraft = s.toString(); }
+        });
         key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         key.setSingleLine(true);
         key.setTypeface(fM);
@@ -2603,10 +2701,8 @@ public class MainActivity extends Activity {
         TextView save = button("저장", true);
         save.setOnClickListener(v -> {
             Prefs.save(this, key.getText().toString(), Prefs.catsRaw(this), model.getText().toString());
-            if (!Prefs.key(this).isEmpty()) {
-                for (Db.Memo m : Db.get(this).memos())
-                    if (!"done".equals(m.status)) Classifier.enqueue(this, m.id);
-            }
+            keyDraft = null;
+            if (!Prefs.key(this).isEmpty()) Classifier.enqueueAll(this, Db.get(this).unfinished());
             ref[0].dismiss();
             Toast.makeText(this, "저장했어요", Toast.LENGTH_SHORT).show();
             refresh();
@@ -3010,13 +3106,7 @@ public class MainActivity extends Activity {
             Cal.Entry e = Cal.chosen(this);
             if (e != null) Prefs.setCalId(this, e.id);
             Toast.makeText(this, "캘린더 연결됨", Toast.LENGTH_SHORT).show();
-            for (Db.Item it : Db.get(this).allOpen()) {
-                if (it.due != null && it.eventId == 0) {
-                    Db.Memo src = Db.get(this).memo(it.memoId);
-                    long ev = Cal.addEvent(this, it, src == null ? System.currentTimeMillis() : src.created);
-                    if (ev > 0) Db.get(this).setEventId(it.id, ev);
-                }
-            }
+            Cal.fill(this, null);
         } else {
             Toast.makeText(this, "캘린더 권한이 있어야 일정을 넣을 수 있어요", Toast.LENGTH_LONG).show();
         }

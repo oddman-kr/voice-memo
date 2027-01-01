@@ -84,7 +84,7 @@ public class Places {
 
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("near", "장소 알림", NotificationManager.IMPORTANCE_HIGH));
-        Intent open = new Intent(c, MainActivity.class).putExtra("cat", place.category).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        Intent open = new Intent(c, MainActivity.class).putExtra("cat", place.category).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(c, (int) (3000 + id), open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         String what = Prefs.isRole(c, place.category, "money") ? "보낼 돈" : Prefs.isRole(c, place.category, "todo") ? "할 일" : "살 것";
         Notification nt = new Notification.Builder(c, "near")

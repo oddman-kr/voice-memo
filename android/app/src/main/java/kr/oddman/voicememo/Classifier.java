@@ -12,34 +12,67 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class Classifier {
-    private static final ExecutorService EX = Executors.newFixedThreadPool(3);
+    /** 방금 말한 메모. 밀린 메모 뒤에서 기다리지 않게 따로 돌려요 */
+    private static final ExecutorService EX = Executors.newFixedThreadPool(2);
+    /** 밀린 메모: 적은 순서대로 하나씩 ('건전지 사기' 다음에 '건전지 샀어') */
+    private static final ExecutorService BACKLOG = Executors.newSingleThreadExecutor();
+    /** 결과를 저장하는 동안은 한 메모씩 */
+    static final Object APPLY = new Object();
+    private static int batch = 0, batchOk = 0, batchBad = 0;
     private static final Set<Long> RUNNING = Collections.synchronizedSet(new HashSet<>());
 
     public static boolean isRunning(long id) { return RUNNING.contains(id); }
 
-    public static void enqueue(Context c, long memoId) {
+    public static int running() { return RUNNING.size(); }
+
+    public static void enqueue(Context c, long memoId) { enqueue(c, memoId, EX); }
+
+    /** 밀린 메모 여러 개를 오래된 것부터 */
+    public static void enqueueAll(Context c, List<Db.Memo> memos) { for (Db.Memo m : memos) enqueue(c, m.id, BACKLOG); }
+
+    private static void enqueue(Context c, long memoId, ExecutorService ex) {
         Context app = c.getApplicationContext();
         if (!RUNNING.add(memoId)) return;
+        synchronized (RUNNING) { batch++; }
         UiBus.changed();
-        EX.execute(() -> {
+        ex.execute(() -> {
+            boolean again = false;
             try {
-                work(app, memoId);
+                again = work(app, memoId);
             } finally {
                 RUNNING.remove(memoId);
+                if (again) enqueue(app, memoId, ex);
+                int ok = 0, bad = 0;
+                synchronized (RUNNING) {
+                    if (RUNNING.isEmpty()) {
+                        if (batch > 3) { ok = batchOk; bad = batchBad; }
+                        batch = batchOk = batchBad = 0;
+                    }
+                }
+                if (ok + bad > 0) toast(app, (ok > 0 ? "메모 " + ok + "개를 정리했어요" : "") + (ok > 0 && bad > 0 ? " · " : "") + (bad > 0 ? bad + "개는 정리하지 못했어요" : ""));
                 MemoWidget.updateAll(app);
                 UiBus.changed();
             }
         });
     }
 
-    private static void work(Context app, long id) {
+    /** 여러 개를 한꺼번에 정리할 땐 팝업·알림을 메모마다 띄우지 않고 마지막에 한 번만 */
+    private static boolean quiet(boolean ok) {
+        synchronized (RUNNING) {
+            if (ok) batchOk++; else batchBad++;
+            return batch > 3;
+        }
+    }
+
+    /** 정리하는 사이 글이 바뀌어 다시 해야 하면 true */
+    private static boolean work(Context app, long id) {
         Db db = Db.get(app);
         Db.Memo m = db.memo(id);
-        if (m == null) return;
+        if (m == null) return false;
         String key = Prefs.key(app);
         if (key.isEmpty()) {
             db.setStatus(id, "nokey", null);
-            return;
+            return false;
         }
         File f = null;
         String typed = null;
@@ -47,13 +80,13 @@ public class Classifier {
             typed = m.transcript == null ? "" : m.transcript.trim();
             if (typed.isEmpty()) {
                 db.setStatus(id, "error", "메모 내용이 비어 있어요");
-                return;
+                return false;
             }
         } else {
             f = m.path == null ? null : new File(m.path);
             if (f == null || !f.exists()) {
                 db.setStatus(id, "error", "녹음 파일이 없어요");
-                return;
+                return false;
             }
         }
         int reserved = Entitlement.reserve(app);
@@ -61,7 +94,7 @@ public class Classifier {
             // 녹음은 그대로 두고 정리만 이용권이 생길 때까지 기다려요
             db.setStatus(id, "waiting", null);
             notifyWaiting(app);
-            return;
+            return false;
         }
         boolean ok = false;
         try {
@@ -70,60 +103,91 @@ public class Classifier {
             if (!m.meeting()) {
                 for (Db.Item it : db.allOpen()) if (it.memoId != id) open.add(it);
                 Collections.sort(open, (a, b) -> Long.compare(b.created, a.created));
-                if (open.size() > 80) open = new ArrayList<>(open.subList(0, 80));
+                if (open.size() > 300) open = new ArrayList<>(open.subList(0, 300));
             }
-            Gemini.Result r = Gemini.analyze(key, Prefs.model(app), f, typed, Prefs.catDefs(app), m.created, m.meeting(), open);
+            Gemini.Result r = Gemini.analyze(key, Prefs.model(app), f, typed, Prefs.catDefs(app), m.created, m.meeting(), open, Alarms.upcoming(app));
             if (typed != null) r.transcript = typed; // 쓴 글은 그대로 남겨요
 
             StringBuilder done = new StringBuilder();
-            for (Gemini.Action a : r.actions) {
-                Db.Item it = db.item(a.itemId);
-                if (it == null || it.memoId == id) continue;
-                if ("complete".equals(a.type)) {
-                    if (!it.done) Ops.setDone(app, it, true);
-                    line(done, "완료", it.text);
-                } else if ("delete".equals(a.type)) {
-                    Ops.delete(app, it);
-                    line(done, "삭제", it.text);
-                } else if ("update".equals(a.type)) {
-                    String before = it.text;
-                    Ops.update(app, it, a.due, a.text);
-                    line(done, "변경", before + (a.due != null ? " → " + a.due : "") + (a.text != null && !a.text.equals(before) ? " → " + a.text : ""));
-                }
-            }
+            synchronized (APPLY) {
+                Db.Memo cur = db.memo(id);
+                if (cur == null) return false; // 정리하는 사이 지운 메모
+                if (typed != null && !typed.equals(cur.transcript == null ? "" : cur.transcript.trim())) return true; // 그 사이 고쳤으면 새 글로 다시
 
-            for (Db.Item old : db.itemsOfMemo(id)) Cal.deleteEvent(app, old.eventId);
-            Alarms.cancelForMemo(app, id); // 다시 정리할 때 겹치지 않게
-            for (String[] al : r.alarms) {
-                long at = Alarms.parse(al[0]);
-                String what = al[1].isEmpty() ? "" : " · " + al[1];
-                if (at > System.currentTimeMillis() + 30_000) {
-                    Alarms.add(app, at, al[1], id);
-                    line(done, "알람", Alarms.when(at) + what);
-                } else if (at > 0) {
-                    line(done, "알람", "시간이 지나서 못 맞췄어요 (" + Alarms.when(at) + ")" + what);
+                // 말로 처리한 것은 한 번만. 다시 정리할 때 반복 항목이 또 넘어가지 않게 기록을 보고 건너뛰어요
+                if (cur.actions != null) for (String ln : cur.actions.split("\n")) if (!ln.startsWith("알람")) raw(done, ln);
+                boolean first = done.length() == 0;
+                if (first) for (Gemini.Action a : r.actions) {
+                    Db.Item it = db.item(a.itemId);
+                    if (it == null || it.memoId == id) continue;
+                    if ("complete".equals(a.type)) {
+                        line(done, "완료", it.text);
+                        db.setActions(id, done.toString());
+                        if (!it.done) Ops.setDone(app, it, true);
+                    } else if ("delete".equals(a.type)) {
+                        line(done, "삭제", it.text);
+                        db.setActions(id, done.toString());
+                        Ops.delete(app, it);
+                    } else if (a.due != null || a.text != null) {
+                        String before = it.text;
+                        line(done, "변경", before + (a.due != null ? " → " + a.due : "") + (a.text != null && !a.text.equals(before) ? " → " + a.text : ""));
+                        db.setActions(id, done.toString());
+                        Ops.update(app, it, a.due, a.text);
+                    }
                 }
-            }
-            db.setResult(id, r.transcript, r.title, r.summary, done.length() == 0 ? null : done.toString(), r.items);
-            if (Cal.active(app)) {
-                for (Db.Item it : r.items) {
-                    long ev = Cal.addEvent(app, it, m.created);
-                    if (ev > 0) db.setEventId(it.id, ev);
+
+                if (first) for (long aid : r.cancels) {
+                    Alarms.Alarm x = Alarms.find(app, aid);
+                    if (x == null || x.memoId == id) continue;
+                    line(done, "취소", "알람 " + Alarms.when(x.at) + (x.label.isEmpty() ? "" : " · " + x.label));
+                    Alarms.cancel(app, aid);
+                }
+
+                List<String> kept = Alarms.clearForMemo(app, id); // 다시 정리할 때 겹치지 않게. 직접 고친 알람은 남겨요
+                long now = System.currentTimeMillis();
+                for (String[] al : r.alarms) {
+                    long at = Alarms.parse(al[0]);
+                    String what = al[1].isEmpty() ? "" : " · " + al[1];
+                    if (at > 0 && at <= now && at > now - 90_000) at = now + 3_000; // '1분 뒤'가 정리하는 사이 지났으면 바로
+                    int days = Norm.days(al[2]);
+                    if (kept.contains(al[1])) {
+                        line(done, "알람", "직접 바꾼 알람을 그대로 뒀어요" + what);
+                    } else if (at > now || at > 0 && days != 0) {
+                        Alarms.Alarm x = Alarms.add(app, at, al[1], id, days);
+                        line(done, "알람", (days != 0 ? Alarms.daysText(days) + " " + Alarms.time(x.at) : Alarms.when(at)) + what);
+                    } else if (at > 0) {
+                        line(done, "알람", "시간이 지나서 못 맞췄어요 (" + Alarms.when(at) + ")" + what);
+                    } else {
+                        line(done, "알람", "시간을 알아듣지 못해 못 맞췄어요" + what);
+                    }
+                }
+                List<Db.Item> gone = db.setResult(id, typed, r.transcript, r.title, r.summary, done.length() == 0 ? null : done.toString(), r.items);
+                if (gone == null) return db.memo(id) != null;
+                for (Db.Item g : gone) Cal.deleteEvent(app, g.eventId);
+                if (Cal.active(app)) {
+                    for (Db.Item it : r.items) {
+                        if (it.done || it.due == null || it.eventId > 0 && it.touched()) continue;
+                        long ev = Cal.addEvent(app, it, m.created);
+                        if (ev <= 0) continue;
+                        Cal.deleteEvent(app, it.eventId);
+                        db.setEventId(it.id, ev);
+                    }
                 }
             }
             Places.refreshSoon(app);
             ok = true;
-            notifyDone(app, id, summary(r.items, done));
+            if (!quiet(true)) notifyDone(app, id, summary(r.items, done));
         } catch (java.net.UnknownHostException | java.net.SocketTimeoutException | java.net.ConnectException e) {
             db.setStatus(id, "error", "인터넷 연결을 확인해 주세요");
-            toast(app, "정리하지 못했어요 · 인터넷 연결을 확인해 주세요");
+            if (!quiet(false)) toast(app, "정리하지 못했어요 · 인터넷 연결을 확인해 주세요");
         } catch (Exception e) {
             String why = friendly(e);
             db.setStatus(id, "error", why);
-            toast(app, "정리하지 못했어요 · " + why);
+            if (!quiet(false)) toast(app, "정리하지 못했어요 · " + why);
         } finally {
             if (!ok) Entitlement.refund(app, reserved);
         }
+        return false;
     }
 
     /** "다이소 2개 · 할 일 1개 · 알람 오늘 오후 5:00" */
@@ -162,7 +226,7 @@ public class Classifier {
         ch.enableVibration(false);
         nm.createNotificationChannel(ch);
         android.app.PendingIntent pi = android.app.PendingIntent.getActivity(app, 0,
-                new android.content.Intent(app, MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                new android.content.Intent(app, MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 android.app.PendingIntent.FLAG_IMMUTABLE);
         android.app.Notification nt = new android.app.Notification.Builder(app, "done")
                 .setSmallIcon(R.drawable.ic_stat)
@@ -180,12 +244,12 @@ public class Classifier {
     private static void notifyWaiting(Context app) {
         if (UiBus.listener != null) return;
         int n = 0;
-        for (Db.Memo m : Db.get(app).memos()) if ("waiting".equals(m.status)) n++;
+        for (Db.Memo m : Db.get(app).unfinished()) if ("waiting".equals(m.status)) n++;
         android.app.NotificationManager nm = app.getSystemService(android.app.NotificationManager.class);
         if (nm == null) return;
         nm.createNotificationChannel(new android.app.NotificationChannel("waiting", "정리 대기", android.app.NotificationManager.IMPORTANCE_LOW));
         android.app.PendingIntent pi = android.app.PendingIntent.getActivity(app, 700,
-                new android.content.Intent(app, MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                new android.content.Intent(app, MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
         android.app.Notification nt = new android.app.Notification.Builder(app, "waiting")
                 .setSmallIcon(R.drawable.ic_stat)
@@ -217,17 +281,20 @@ public class Classifier {
         if (!"error".equals(m.status)) return false;
         if (System.currentTimeMillis() - m.created > 3 * 86_400_000L) return false;
         String e = m.error == null ? "" : m.error;
-        return !(e.contains("파일이 없") || e.contains("비어 있") || e.contains("API 키") || e.contains("API key") || e.contains("API_KEY"));
+        return !(e.contains("파일이 없") || e.contains("읽지 못") || e.contains("비어 있") || e.contains("API 키") || e.contains("API key") || e.contains("API_KEY"));
     }
 
     /** 대기 중인 녹음을 모두 다시 정리 시도 */
     public static void retryWaiting(Context c) {
-        for (Db.Memo m : Db.get(c).memos())
-            if ("waiting".equals(m.status) || "pending".equals(m.status)) enqueue(c, m.id);
+        List<Db.Memo> l = Db.get(c).unfinished();
+        l.removeIf(m -> !"waiting".equals(m.status) && !"pending".equals(m.status));
+        enqueueAll(c, l);
     }
 
-    private static void line(StringBuilder sb, String kind, String text) {
+    private static void line(StringBuilder sb, String kind, String text) { raw(sb, kind + ": " + text); }
+
+    private static void raw(StringBuilder sb, String ln) {
         if (sb.length() > 0) sb.append('\n');
-        sb.append(kind).append(": ").append(text);
+        sb.append(ln);
     }
 }

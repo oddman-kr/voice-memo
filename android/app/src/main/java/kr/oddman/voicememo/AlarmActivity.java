@@ -22,10 +22,25 @@ public class AlarmActivity extends Activity {
     }
 
     /** 화면이 떠 있는 채로 다른 알람이 울리면 그 알람으로 바꿔요. 안 그러면 '끄기'가 앞 알람만 꺼요 */
-    static void switchTo(long id) {
+    static boolean switchTo(long id) {
         AlarmActivity a = open == null ? null : open.get();
-        if (a == null || a.id == id || a.isFinishing() || a.isDestroyed()) return;
+        if (a == null || a.isFinishing() || a.isDestroyed() || !a.shown) return false;
         a.runOnUiThread(() -> { a.setIntent(Alarms.screen(a, id)); a.build(); });
+        return true;
+    }
+
+    private boolean shown = false;
+
+    /** 기다리는 알람 수가 바뀌었을 때 */
+    static void redraw() {
+        AlarmActivity a = open == null ? null : open.get();
+        if (a != null && !a.isFinishing() && !a.isDestroyed()) a.runOnUiThread(a::build);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        shown = false;
     }
 
     @Override
@@ -52,6 +67,7 @@ public class AlarmActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        shown = true;
         long now = id;
         getWindow().getDecorView().postDelayed(() -> AlarmService.calm(this, now), 400);
     }
@@ -98,7 +114,8 @@ public class AlarmActivity extends Activity {
 
         int times = a == null ? Alarms.defTimes(this) : Alarms.times(this, a), n = a == null ? 1 : a.round + 1;
         TextView info = new TextView(this);
-        info.setText(times == 0 ? "'끄기'를 누를 때까지 울려요"
+        int more = AlarmService.waiting();
+        info.setText(more > 0 ? "끄면 이어서 알람 " + more + "개가 더 울려요" : times == 0 ? "'끄기'를 누를 때까지 울려요"
                 : n < times ? "그냥 두면 " + mins + "분 뒤에 다시 울려요 (" + times + "번 중 " + n + "번째)"
                 : "마지막 알람이에요. 1분 뒤 저절로 멈춰요");
         info.setTextColor(0xFFB0B8C1);
@@ -110,14 +127,14 @@ public class AlarmActivity extends Activity {
 
         TextView off = button("알람 끄기", 0xFFFFB3C1, 0xFF1E1E24, bold, d);
         off.setTextSize(26);
-        off.setOnClickListener(v -> { Alarms.off(this, id); finish(); });
+        off.setOnClickListener(v -> { Alarms.off(this, id); if (AlarmService.ringing == 0) finish(); });
         LinearLayout.LayoutParams ol = lp(d, 0);
         ol.height = (int) (92 * d);
         root.addView(off, ol);
 
         TextView snooze = button(mins + "분 뒤에 다시 울리기", 0xFF343944, 0xFFFFFFFF, bold, d);
         snooze.setTextSize(20);
-        snooze.setOnClickListener(v -> { Alarms.snooze(this, id); finish(); });
+        snooze.setOnClickListener(v -> { Alarms.snooze(this, id); if (AlarmService.ringing == 0) finish(); });
         LinearLayout.LayoutParams zl = lp(d, 14);
         zl.height = (int) (72 * d);
         root.addView(snooze, zl);

@@ -1,6 +1,7 @@
 """모의 제미나이 서버: 메모 속 암호(T_...)에 따라 정해진 답을 줘요. 실제 AI 품질은 확인하지 않아요."""
 import json, re, http.server, datetime as D
-QUEUE=[]; LOG=[]
+import base64, random, time
+QUEUE=[]; LOG=[]; BULK={}; UNSEEN=[]; FAILED=set()
 KST=D.timezone(D.timedelta(hours=9))
 def now(): return D.datetime.now(KST)
 def answer(tok, prompt):
@@ -35,13 +36,35 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_POST(s):
         raw=s.rfile.read(int(s.headers.get('Content-Length',0)))
         if s.path.startswith('/queue/'): QUEUE.append(s.path[7:]); return s.out(200,{})
+        if s.path=='/load':
+            for r in json.loads(raw): BULK['id:'+r['id'] if r['kind']=='audio' else r['memo'].strip(''.join(map(chr,range(33))))]=r
+            return s.out(200,{})
+        if s.path=='/unseen': return s.out(200,UNSEEN)
         b=json.loads(raw); parts=b['contents'][0]['parts']; prompt=parts[0]['text']; audio=0
         if 'inline_data' in parts[1]:
             audio=len(parts[1]['inline_data']['data']); tok='T_voice'
         else: tok=(re.findall(r'T_\w+',parts[1]['text']) or ['T_empty'])[0]
+        row=None
+        if BULK:
+            if audio: row=BULK.get('id:'+base64.b64decode(parts[1]['inline_data']['data'])[:40].decode('latin1').split(':')[1]) if b'BULK:' in base64.b64decode(parts[1]['inline_data']['data'])[:8] else None
+            else: row=BULK.get(parts[1]['text'].split('[메모 내용]\n',1)[1])
         model=s.path.split('/')[-1].split(':')[0]
         LOG.append(dict(tok=tok,model=model,key=s.headers.get('x-goog-api-key'),audio=audio,cats=re.findall(r'^- (.+)$',prompt.split('공통 규칙')[0],re.M)))
         err=lambda c,m:s.out(c,{'error':{'message':m}})
+        if row:
+            time.sleep(random.uniform(.05,.4))
+            if row['id'] not in FAILED and random.random()<.03: FAILED.add(row['id']); return err(500,'internal')
+            txt=row.get('raw')
+            if txt is None:
+                o=json.loads(json.dumps(row['ai'],ensure_ascii=False))
+                if not row.get('expect'):
+                    ids={m[2]:int(m[1]) for m in re.finditer(r'^(\d+) \| [^|\n]+ \| (.+) \| [^|\n]+$',prompt,re.M)}; acts=[]
+                    for a in o.get('actions',[]):
+                        if a['ref'] in ids: acts.append(dict(type=a['type'],item_id=ids[a['ref']],due=a.get('due',''),text=a.get('text','')))
+                        else: UNSEEN.append(dict(id=row['id'],ref=a['ref']))
+                    o['actions']=acts
+                txt=json.dumps(o,ensure_ascii=False)
+            return s.out(200,{'candidates':[{'content':{'parts':[{'text':txt}]}}]})
         if QUEUE:
             q=QUEUE.pop(0)
             if q=='500': return err(500,'internal')

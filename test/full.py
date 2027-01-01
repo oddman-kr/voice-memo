@@ -174,7 +174,7 @@ def errors():
     "AI 오류·인터넷 끊김"
     fresh()
     for q,want in(('500','불안정'),('429','한도'),('403','API 키'),('garbage','읽지 못'),('empty','답을 주지')):
-        post(q); write('T_retry'); done(); e=last("status||':'||ifnull(error,'')"); ok(f'AI 오류({q})에도 메모가 남고 이유를 알려줘요',e.startswith('error:') and want in e,e)
+        post(q); q in('garbage','empty') and post(q); write('T_retry'); done(); e=last("status||':'||ifnull(error,'')"); ok(f'AI 오류({q})에도 메모가 남고 이유를 알려줘요',e.startswith('error:') and want in e,e)
     shot('07_errors'); fresh(); time.sleep(6)
     ok('앱을 다시 열면 잠깐의 실패는 자동 재시도',sql("select count(*) from item where text='다시 시도 성공'") in('3','4','5'),sql("select status,error from memo where status<>'done'"))
     write('T_model'); done(); ok('AI 모델이 없어지면 다른 모델로',sql("select count(*) from item where text='다른 모델 성공'")=='1',ailog()[-2:])
@@ -297,8 +297,8 @@ def alarm3():
     for _ in range(2):
         tap('설정'); tap('1분 뒤 시험 알람',scroll=20); time.sleep(6)
     sh('input keyevent 223'); until(playing,80); ok('화면이 꺼져 있어도 정한 시각에 울려요',playing()); ok('정한 크기로 울려요',vol()!=v0,(v0,vol()))
-    time.sleep(12); ok('울리는 중 다른 알람: 하나는 뒤로 미뤄요',len([a for a in alarms() if a['at']/1000>time.time()+240])==1,alarms())
-    shot('16_lock_ring'); time.sleep(65); ok("'끌 때까지'는 1분이 지나도 계속",playing()); sh('input keyevent 224'); time.sleep(1); n=find('알람 끄기'); shot('17_lock_ring_on'); ok('잠금 화면 위에 알람 화면',n); n and tapn(n); time.sleep(1.5); ok('겹쳐 울려도 끄기 한 번에 꺼지고, 미뤄진 알람은 남아요',not playing() and len(alarms())==1,alarms()); ok('끄면 폰 알람 음량이 원래대로',vol()==v0 and not playing(),(v0,vol()))
+    time.sleep(12); ok('울리는 중 다른 알람: 줄 서서 기다려요',len(alarms())==2 and playing(),alarms())
+    shot('16_lock_ring'); time.sleep(65); ok("'끌 때까지'는 1분이 지나도 계속",playing()); sh('input keyevent 224'); time.sleep(1); n=find('알람 끄기'); shot('17_lock_ring_on'); ok('잠금 화면 위에 알람 화면',n); n and tapn(n); time.sleep(2.5); ok('하나를 끄면 기다리던 알람이 바로 이어서 울려요',playing() and len(alarms())==1,alarms()); shot('17b_next_ring'); tap('5분 뒤에*'); time.sleep(2); ok('이어서 울린 알람을 미루면 조용해지고 5분 뒤로',not playing() and len(alarms())==1 and alarms()[0]['at']/1000>time.time()+240,alarms()); ok('끄면 폰 알람 음량이 원래대로',vol()==v0 and not playing(),(v0,vol()))
     sh('wm dismiss-keyguard'); 
     sh(f'am force-stop {P}'); time.sleep(1); sh(f'am broadcast -a android.intent.action.BOOT_COMPLETED -n {P}/.Alerts -f 0x20'); time.sleep(3); ok('폰을 껐다 켜도 알람 유지',pend(),sh('dumpsys alarm | grep -i voicememo | head -8'))
     adb('install','-r','mock.apk',t=120); time.sleep(5); ok('앱을 업데이트해도 알람·메모 유지',pend() and len(alarms())==1 and int(sql('select count(*) from memo'))>5)

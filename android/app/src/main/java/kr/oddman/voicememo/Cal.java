@@ -81,7 +81,7 @@ public class Cal {
             if (it.amount != null) desc.append("\n금액: ").append(it.amount);
             if (it.person != null) desc.append("\n사람: ").append(it.person);
             v.put(CalendarContract.Events.DESCRIPTION, desc.toString());
-            String rrule = Recur.rrule(it.repeat);
+            String rrule = Recur.rrule(it.repeat, it.day > 0 ? it.day : Recur.dayOf(it.due));
             if (it.place != null) v.put(CalendarContract.Events.EVENT_LOCATION, it.place);
             if (hasTime) {
                 SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT);
@@ -117,6 +117,32 @@ public class Cal {
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean FILLING = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** 기한은 있는데 일정이 빠진 항목을 뒤에서 채워요 (연결한 직후, 정리 도중 앱이 꺼졌을 때) */
+    public static void fill(Context c, Runnable then) {
+        Context app = c.getApplicationContext();
+        if (!active(app) || !FILLING.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            try {
+                boolean any = false;
+                for (Db.Item x : Db.get(app).allOpen()) {
+                    if (x.due == null || x.eventId != 0) continue;
+                    synchronized (Classifier.APPLY) {
+                        Db.Item it = Db.get(app).item(x.id);
+                        if (it == null || it.done || it.due == null || it.eventId != 0) continue;
+                        long ev = addEvent(app, it, it.created);
+                        if (ev > 0) { Db.get(app).setEventId(it.id, ev); any = true; }
+                    }
+                }
+                if (any) UiBus.changed();
+            } finally {
+                FILLING.set(false);
+                if (then != null) then.run();
+            }
+        }, "cal-fill").start();
     }
 
     public static void deleteEvent(Context c, long eventId) {

@@ -68,7 +68,19 @@ public class Prefs {
         return null;
     }
 
-    public static List<Cat> catDefs(Context c) {
+    private static String cacheKey;
+    private static List<Cat> cache;
+
+    /** 목록을 그릴 때 항목마다 부르니까 설정이 바뀌었을 때만 새로 읽어요. 돌려주는 목록은 복사본 */
+    public static synchronized List<Cat> catDefs(Context c) {
+        String k = sp(c).getString("catDefs", "") + "\u0000" + catsRaw(c);
+        if (cache == null || !k.equals(cacheKey)) { cache = readCats(c); cacheKey = k; }
+        List<Cat> out = new ArrayList<>(cache.size());
+        for (Cat x : cache) out.add(new Cat(x.name, x.icon, x.color, x.hint, x.role));
+        return out;
+    }
+
+    private static List<Cat> readCats(Context c) {
         List<Cat> out = new ArrayList<>();
         String raw = sp(c).getString("catDefs", null);
         if (raw != null) {

@@ -20,19 +20,34 @@ public class Db extends SQLiteOpenHelper {
         return inst;
     }
 
-    private Db(Context c) { super(c, "memo.db", null, 4); }
+    private Db(Context c) { super(c, "memo.db", null, 5); }
 
     @Override
     public void onCreate(SQLiteDatabase d) {
         d.execSQL("CREATE TABLE memo(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, created INTEGER, duration INTEGER, transcript TEXT, status TEXT, error TEXT, kind TEXT DEFAULT 'memo', title TEXT, summary TEXT, actions TEXT)");
-        d.execSQL("CREATE TABLE item(id INTEGER PRIMARY KEY AUTOINCREMENT, memo_id INTEGER, category TEXT, text TEXT, due TEXT, amount TEXT, person TEXT, done INTEGER DEFAULT 0, created INTEGER, event_id INTEGER DEFAULT 0, repeat TEXT, place TEXT, note TEXT)");
+        d.execSQL("CREATE TABLE item(id INTEGER PRIMARY KEY AUTOINCREMENT, memo_id INTEGER, category TEXT, text TEXT, due TEXT, amount TEXT, person TEXT, done INTEGER DEFAULT 0, created INTEGER, event_id INTEGER DEFAULT 0, repeat TEXT, place TEXT, note TEXT, orig TEXT, edited INTEGER DEFAULT 0, next_id INTEGER DEFAULT 0, day INTEGER DEFAULT 0)");
+        indexes(d);
         d.execSQL("CREATE TABLE place(id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT, name TEXT, lat REAL, lng REAL)");
+    }
+
+    private static void indexes(SQLiteDatabase d) {
+        d.execSQL("CREATE INDEX IF NOT EXISTS item_memo ON item(memo_id)");
+        d.execSQL("CREATE INDEX IF NOT EXISTS item_done ON item(done)");
+        d.execSQL("CREATE INDEX IF NOT EXISTS memo_created ON memo(created)");
+        d.execSQL("CREATE INDEX IF NOT EXISTS memo_status ON memo(status)");
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase d, int o, int n) {
         if (o < 2) d.execSQL("ALTER TABLE item ADD COLUMN event_id INTEGER DEFAULT 0");
         if (o < 4) d.execSQL("ALTER TABLE item ADD COLUMN note TEXT"); // 항목마다 적는 자세한 내용
+        if (o < 5) {
+            d.execSQL("ALTER TABLE item ADD COLUMN orig TEXT");
+            d.execSQL("ALTER TABLE item ADD COLUMN edited INTEGER DEFAULT 0");
+            d.execSQL("ALTER TABLE item ADD COLUMN next_id INTEGER DEFAULT 0");
+            d.execSQL("ALTER TABLE item ADD COLUMN day INTEGER DEFAULT 0");
+            indexes(d);
+        }
         if (o < 3) {
             d.execSQL("ALTER TABLE memo ADD COLUMN kind TEXT DEFAULT 'memo'");
             d.execSQL("ALTER TABLE memo ADD COLUMN title TEXT");
@@ -56,7 +71,17 @@ public class Db extends SQLiteOpenHelper {
     public static class Item {
         public long id, memoId, created, eventId;
         public String category, text, due, amount, person, repeat, place, note;
+        /** AI가 처음 붙인 이름. 이름을 고쳐도 다시 정리할 때 같은 항목인지 알아봐요 */
+        public String orig;
+        /** 사용자가 직접 또는 말로 바꾼 적 있음: 다시 정리해도 지켜요 */
+        public boolean edited;
+        /** 반복 항목을 끝냈을 때 만들어진 다음 번 항목 */
+        public long nextId;
+        /** 매달·매년 반복의 원래 날짜(일) */
+        public int day;
         public boolean done;
+
+        boolean touched() { return edited || done || note != null && !note.trim().isEmpty(); }
     }
 
     public static class Place {
@@ -106,6 +131,7 @@ public class Db extends SQLiteOpenHelper {
         v.put("transcript", text);
         v.put("status", "pending");
         v.putNull("error");
+        v.putNull("actions"); // 글이 바뀌었으니 말로 처리한 것도 새로 봐요
         getWritableDatabase().update("memo", v, "id=?", a(id));
     }
 
@@ -116,40 +142,41 @@ public class Db extends SQLiteOpenHelper {
         getWritableDatabase().update("memo", v, "id=?", a(id));
     }
 
-    /** 새 항목을 넣고(각 Item.id 채움) 녹음 결과를 저장 */
-    public void setResult(long id, String transcript, String title, String summary, String actions, List<Item> items) {
+    /**
+     * 정리 결과 저장. items에는 실제로 남은 항목이 담겨요(id 채움). 사라진 옛 항목을 돌려줘요.
+     * 그 사이 메모가 지워졌거나 글이 바뀌었으면 아무것도 하지 않고 null.
+     */
+    public List<Item> setResult(long id, String typed, String transcript, String title, String summary, String actions, List<Item> items) {
         SQLiteDatabase d = getWritableDatabase();
         d.beginTransaction();
         try {
-            // 다시 정리해도 사용자가 적은 내용과 완료 표시는 지키기: 같은 항목은 이어 쓰고, 적은 게 있으면 남겨요
+            Memo cur = memo(id);
+            if (cur == null || typed != null && !typed.equals(cur.transcript == null ? "" : cur.transcript.trim())) return null;
             List<Item> old = itemQuery("SELECT * FROM item WHERE memo_id=? ORDER BY done, id", a(id));
+            Item[] same = new Item[items.size()];
+            // 이름과 기한이 모두 같은 것끼리 먼저, 그다음 이름만 같은 것끼리 짝지어요
+            for (int pass = 0; pass < 2; pass++)
+                for (int i = 0; i < same.length; i++) {
+                    if (same[i] != null) continue;
+                    Item it = items.get(i);
+                    for (Item o : old)
+                        if (o.orig.equals(it.text) && (pass == 1 || java.util.Objects.equals(o.due, it.due))) { same[i] = o; break; }
+                    old.remove(same[i]);
+                }
             d.delete("item", "memo_id=?", a(id));
             long now = System.currentTimeMillis();
-            for (Item it : items) {
+            for (int i = 0; i < same.length; i++) {
+                Item it = items.get(i), o = same[i];
                 it.memoId = id;
                 it.created = now;
-                Item same = null;
-                for (Item o : old) if (o.text.equals(it.text)) { same = o; break; }
-                ContentValues v;
-                if (same != null) {
-                    old.remove(same);
-                    it.note = same.note;
-                    it.done = same.done;
-                    v = itemValues(it);
-                    v.put("id", same.id);
-                } else v = itemValues(it);
-                it.id = d.insert("item", null, v);
+                if (o == null) { it.id = d.insert("item", null, itemValues(it)); continue; }
+                if (o.touched()) items.set(i, it = o); // 바꾸거나 끝낸 항목은 그대로
+                else { it.id = o.id; it.eventId = o.eventId; it.created = o.created; }
+                keep(d, it);
             }
-            for (Item o : old) {
-                if (o.note == null || o.note.trim().isEmpty()) continue;
-                o.eventId = 0;
-                ContentValues v = itemValues(o);
-                v.put("id", o.id);
-                d.insert("item", null, v);
-                items.add(o);
-            }
+            for (Item o : new ArrayList<>(old)) if (o.touched()) { keep(d, o); items.add(o); old.remove(o); }
             ContentValues m = new ContentValues();
-            m.put("transcript", transcript);
+            if (typed == null) m.put("transcript", transcript);
             m.put("title", title);
             m.put("summary", summary);
             m.put("actions", actions);
@@ -157,10 +184,20 @@ public class Db extends SQLiteOpenHelper {
             m.putNull("error");
             d.update("memo", m, "id=?", a(id));
             d.setTransactionSuccessful();
+            return old;
         } finally {
             d.endTransaction();
         }
     }
+
+    private static void keep(SQLiteDatabase d, Item it) {
+        ContentValues v = itemValues(it);
+        v.put("id", it.id);
+        d.insert("item", null, v);
+    }
+
+    /** 적는 중에 사라진 항목이면 되살려서라도 글을 지켜요 */
+    public void ensureItem(Item it) { if (item(it.id) == null) keep(getWritableDatabase(), it); }
 
     private static ContentValues itemValues(Item it) {
         ContentValues v = new ContentValues();
@@ -176,6 +213,10 @@ public class Db extends SQLiteOpenHelper {
         v.put("repeat", it.repeat);
         v.put("place", it.place);
         v.put("note", it.note);
+        v.put("orig", it.orig == null ? it.text : it.orig);
+        v.put("edited", it.edited ? 1 : 0);
+        v.put("next_id", it.nextId);
+        v.put("day", it.day > 0 ? it.day : it.repeat == null || it.due == null ? 0 : Recur.dayOf(it.due));
         return v;
     }
 
@@ -216,8 +257,14 @@ public class Db extends SQLiteOpenHelper {
         i.repeat = str(c, "repeat");
         i.place = str(c, "place");
         i.note = str(c, "note");
+        i.edited = lng(c, "edited") != 0;
+        i.nextId = lng(c, "next_id");
+        i.day = (int) lng(c, "day");
+        i.orig = str(c, "orig");
         if (i.category == null) i.category = Prefs.OTHER;
         if (i.text == null) i.text = "";
+        if (i.orig == null) i.orig = i.text;
+        if (i.day == 0 && i.repeat != null && i.due != null) i.day = Recur.dayOf(i.due);
         return i;
     }
 
@@ -276,6 +323,37 @@ public class Db extends SQLiteOpenHelper {
 
     private void upd(long id, ContentValues v) { getWritableDatabase().update("item", v, "id=?", a(id)); }
 
+    private int count(String sql) {
+        try (Cursor c = getReadableDatabase().rawQuery(sql, null)) { return c.moveToFirst() ? c.getInt(0) : 0; }
+    }
+
+    public boolean anyMemo() { return count("SELECT EXISTS(SELECT 1 FROM memo)") > 0; }
+    public boolean anyOpen() { return count("SELECT EXISTS(SELECT 1 FROM item WHERE done=0)") > 0; }
+
+    /** 메모마다 나온 항목 수를 한 번에 */
+    public Map<Long, Integer> itemCounts() {
+        Map<Long, Integer> out = new HashMap<>();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT memo_id, COUNT(*) FROM item GROUP BY memo_id", null)) {
+            while (c.moveToNext()) out.put(c.getLong(0), c.getInt(1));
+        }
+        return out;
+    }
+
+    /** 아직 안 끝난 메모(정리 전·실패)만, 오래된 것부터 */
+    public List<Memo> unfinished() { return memoQuery("SELECT * FROM memo WHERE status<>'done' ORDER BY created, id", null); }
+
+    public void setNextId(long id, long next) {
+        ContentValues v = new ContentValues();
+        v.put("next_id", next);
+        upd(id, v);
+    }
+
+    public void setActions(long id, String actions) {
+        ContentValues v = new ContentValues();
+        v.put("actions", actions);
+        getWritableDatabase().update("memo", v, "id=?", a(id));
+    }
+
     public void setDone(long id, boolean done) {
         ContentValues v = new ContentValues();
         v.put("done", done ? 1 : 0);
@@ -300,12 +378,14 @@ public class Db extends SQLiteOpenHelper {
     public void moveItem(long id, String category) {
         ContentValues v = new ContentValues();
         v.put("category", category);
+        v.put("edited", 1);
         upd(id, v);
     }
 
     public void editItem(long id, String text) {
         ContentValues v = new ContentValues();
         v.put("text", text);
+        v.put("edited", 1);
         upd(id, v);
     }
 
@@ -318,6 +398,8 @@ public class Db extends SQLiteOpenHelper {
     public void setDue(long id, String due) {
         ContentValues v = new ContentValues();
         if (due == null) v.putNull("due"); else v.put("due", due);
+        v.put("day", due == null ? 0 : Recur.dayOf(due));
+        v.put("edited", 1);
         upd(id, v);
     }
 

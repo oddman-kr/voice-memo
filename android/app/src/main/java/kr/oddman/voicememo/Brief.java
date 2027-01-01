@@ -26,23 +26,29 @@ public class Brief {
         AlarmManager am = c.getSystemService(AlarmManager.class);
         if (am == null) return;
         PendingIntent p = pi(c);
-        am.cancel(p);
-        if (!Prefs.briefOn(c)) return;
+        if (!Prefs.briefOn(c)) { am.cancel(p); return; }
         int min = Prefs.briefMinutes(c);
         Calendar cal = Calendar.getInstance();
         cal.set(Calendar.HOUR_OF_DAY, min / 60);
         cal.set(Calendar.MINUTE, min % 60);
         cal.set(Calendar.SECOND, 0);
         cal.set(Calendar.MILLISECOND, 0);
-        if (cal.getTimeInMillis() <= System.currentTimeMillis() + 30_000) cal.add(Calendar.DAY_OF_MONTH, 1);
+        long now = System.currentTimeMillis();
+        boolean sent = Prefs.sp(c).getString("briefSent", "").equals(today());
+        // 폰이 조금 늦게 보낼 수 있어요. 막 지난 시각이고 오늘 아직 안 보냈으면 내일로 넘기지 않아요
+        if (!sent && cal.getTimeInMillis() <= now && cal.getTimeInMillis() > now - 30 * 60_000L) cal.setTimeInMillis(now + 1_000);
+        else if (cal.getTimeInMillis() <= now || sent && MainActivity.dayStart(cal.getTimeInMillis()) == MainActivity.dayStart(now)) cal.add(Calendar.DAY_OF_MONTH, 1);
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.getTimeInMillis(), p);
     }
 
+    private static String today() { return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(new java.util.Date()); }
+
     public static void fire(Context c) {
+        Prefs.sp(c).edit().putString("briefSent", today()).commit();
         schedule(c);
         List<Db.Item> open = new ArrayList<>(Db.get(c).allOpen());
         int waiting = 0;
-        for (Db.Memo m : Db.get(c).memos()) if ("waiting".equals(m.status)) waiting++;
+        for (Db.Memo m : Db.get(c).unfinished()) if ("waiting".equals(m.status)) waiting++;
         if (open.isEmpty() && waiting == 0) return;
         int overdue = 0, today = 0, money = 0;
         String moneyCat = Prefs.nameOfRole(c, "money");
@@ -82,7 +88,7 @@ public class Brief {
         }
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("brief", "아침 요약", NotificationManager.IMPORTANCE_DEFAULT));
-        PendingIntent open2 = PendingIntent.getActivity(c, 501, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent open2 = PendingIntent.getActivity(c, 501, new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification n = new Notification.Builder(c, "brief")
                 .setSmallIcon(R.drawable.ic_stat)
