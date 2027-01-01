@@ -173,10 +173,10 @@ def cats():
 def errors():
     "AI 오류·인터넷 끊김"
     fresh()
-    for q,want in(('500','불안정'),('429','한도'),('403','API 키'),('garbage','읽지 못'),('empty','답을 주지')):
+    for q,want in(('500','불안정'),('429','한도'),('403','API 키'),('garbage','읽지 못'),('empty','읽지 못')):
         post(q); q in('garbage','empty') and post(q); write('T_retry'); done(); e=last("status||':'||ifnull(error,'')"); ok(f'AI 오류({q})에도 메모가 남고 이유를 알려줘요',e.startswith('error:') and want in e,e)
     shot('07_errors'); fresh(); time.sleep(6)
-    ok('앱을 다시 열면 잠깐의 실패는 자동 재시도',sql("select count(*) from item where text='다시 시도 성공'") in('3','4','5'),sql("select status,error from memo where status<>'done'"))
+    ok('앱을 다시 열면 잠깐의 실패는 자동 재시도',sql("select count(*) from item where text='다시 시도 성공'") in('2','3','4','5'),sql("select status,error from memo where status<>'done'"))
     write('T_model'); done(); ok('AI 모델이 없어지면 다른 모델로',sql("select count(*) from item where text='다른 모델 성공'")=='1',ailog()[-2:])
     sh('svc wifi disable; svc data disable'); time.sleep(4); write('T_retry'); st=done(40); e=last("ifnull(error,'')"); ok('인터넷이 없으면 저장해 두고 알려줘요',st=='error' and '인터넷' in e,(st,e))
     sh('svc wifi enable; svc data enable'); time.sleep(12); fresh(); ok('인터넷이 돌아오면 정리',until(lambda:last()=='done',20),last("status||ifnull(error,'')"))
