@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       api: { description: "안드로이드 API", default: "[34, 36]", type: string }
+      only: { description: "일부만 (예: setup,nokey,key)", default: "", type: string }
 
 permissions:
   contents: write
@@ -43,7 +44,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: bash -c "(python3 test/mock_ai.py > mock.log 2>&1 &) ; sleep 25; python3 test/full.py"
+          script: ONLY="${{ inputs.only }}" bash -c "(python3 test/mock_ai.py > mock.log 2>&1 &) ; sleep 25; python3 test/full.py"
       - name: 결과 올리기
         if: always()
         env: { GH_TOKEN: '${{ github.token }}' }

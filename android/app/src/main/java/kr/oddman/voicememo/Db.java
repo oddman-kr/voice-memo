@@ -250,7 +250,6 @@ public class Db extends SQLiteOpenHelper {
 
     public List<Item> itemsOfMemo(long memoId) { return itemQuery("SELECT * FROM item WHERE memo_id=? ORDER BY id", a(memoId)); }
 
-    public List<Item> itemsOfPerson(String person) { return itemQuery("SELECT * FROM item WHERE person=?", new String[]{person}); }
 
     public List<Item> allOpen() { return itemQuery("SELECT * FROM item WHERE done=0", null); }
 
@@ -263,15 +262,6 @@ public class Db extends SQLiteOpenHelper {
         List<String> out = new ArrayList<>();
         try (Cursor c = getReadableDatabase().rawQuery("SELECT DISTINCT category FROM item", null)) {
             while (c.moveToNext()) if (c.getString(0) != null) out.add(c.getString(0));
-        }
-        return out;
-    }
-
-    /** 남은 항목이 있는 사람과 개수 (많은 순) */
-    public Map<String, Integer> openPeople() {
-        Map<String, Integer> out = new java.util.LinkedHashMap<>();
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT person, COUNT(*) n FROM item WHERE done=0 AND person IS NOT NULL AND person<>'' GROUP BY person ORDER BY n DESC", null)) {
-            while (c.moveToNext()) out.put(c.getString(0), c.getInt(1));
         }
         return out;
     }

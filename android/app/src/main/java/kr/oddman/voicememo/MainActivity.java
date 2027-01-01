@@ -59,7 +59,7 @@ public class MainActivity extends Activity {
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable pendingClear = () -> { pendingId = -1; refresh(); };
     private View snack;
-    static final int HOME = 0, CAT = 1, HIST = 2, PERSON = 3;
+    static final int HOME = 0, CAT = 1, HIST = 2;
     static final int REQ_CAL = 7, REQ_LOC = 8, REQ_BG = 9;
     static final Pattern PHONE = Pattern.compile("0\\d{1,2}-?\\d{3,4}-?\\d{4}");
     private String pendingPlaceCat = null;
@@ -427,7 +427,7 @@ public class MainActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (screen == CAT || screen == PERSON) go(HOME, null);
+        if (screen == CAT) go(HOME, null);
         else if (screen == HIST) go(HOME, null);
         else super.onBackPressed();
     }
@@ -483,7 +483,7 @@ public class MainActivity extends Activity {
         list.removeAllViews();
         homeRows = false;
         int top = BG, body = BG;
-        if (screen != CAT && screen != PERSON && screen != HIST) {
+        if (screen != CAT && screen != HIST) {
             top = WHITE;
             if (Db.get(this).allOpen().isEmpty()) body = WHITE;
         }
@@ -493,7 +493,6 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(body);
         MemoWidget.updateAll(this);
         if (screen == CAT && catName != null) buildCat(catName);
-        else if (screen == PERSON && catName != null) buildPerson(catName);
         else if (screen == HIST) buildHist();
         else { screen = HOME; buildHome(); }
     }
@@ -672,7 +671,6 @@ public class MainActivity extends Activity {
             more.setOnClickListener(v -> go(CAT, cat));
             list.addView(more);
         }
-        addPeopleChips();
     }
 
     private View catChip(String name, int count, int dot, boolean on, Runnable run) {
@@ -1373,62 +1371,6 @@ public class MainActivity extends Activity {
         b.setLineSpacing(dp(4), 1f);
         c.addView(b);
         list.addView(c);
-    }
-
-    private void addPeopleChips() {
-        Map<String, Integer> people = Db.get(this).openPeople();
-        if (people.isEmpty()) return;
-        HorizontalScrollView hs = new HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        LinearLayout row = new LinearLayout(this);
-        for (Map.Entry<String, Integer> e : people.entrySet()) {
-            String name = e.getKey();
-            LinearLayout chip = new LinearLayout(this);
-            chip.setGravity(Gravity.CENTER_VERTICAL);
-            chip.setBackground(round(WHITE, 18));
-            chip.setPadding(dp(8), 0, dp(14), 0);
-            chip.addView(iconBox(R.drawable.ic_person, T3, BG, 24, 14, -1));
-            TextView t = tv(name, 14, T1, 2);
-            t.setPadding(dp(7), 0, 0, 0);
-            chip.addView(t);
-            TextView n = tv(String.valueOf(e.getValue()), 13, T3, 2);
-            n.setPadding(dp(5), 0, 0, 0);
-            chip.addView(n);
-            chip.setOnClickListener(v -> go(PERSON, name));
-            LinearLayout.LayoutParams l = lp(-2, dp(38));
-            l.rightMargin = dp(8);
-            row.addView(chip, l);
-        }
-        hs.addView(row);
-        LinearLayout.LayoutParams hl = lp(-1, -2);
-        hl.bottomMargin = dp(14);
-        list.addView(hs, hl);
-    }
-
-    private void buildPerson(String person) {
-        list.addView(backRow());
-        LinearLayout h = new LinearLayout(this);
-        h.setGravity(Gravity.CENTER_VERTICAL);
-        h.setPadding(dp(6), 0, 0, dp(20));
-        h.addView(iconBox(R.drawable.ic_person, T2, WHITE, 44, 24, -1));
-        LinearLayout hc = new LinearLayout(this);
-        hc.setOrientation(LinearLayout.VERTICAL);
-        hc.setPadding(dp(14), 0, 0, 0);
-        hc.addView(tv(person, 24, T1, 3));
-        List<Db.Item> items = Db.get(this).itemsOfPerson(person);
-        List<Db.Item> open = new ArrayList<>(), done = new ArrayList<>();
-        for (Db.Item it : items) (it.done ? done : open).add(it);
-        sortItems(open);
-        TextView sub = tv(open.isEmpty() ? "남은 게 없어요" : "남은 것 " + open.size() + "개", 14, T3, 1);
-        sub.setPadding(0, dp(6), 0, 0);
-        hc.addView(sub);
-        h.addView(hc);
-        list.addView(h);
-        if (!open.isEmpty()) list.addView(mixedRows(open));
-        if (!done.isEmpty()) {
-            list.addView(section("완료 " + done.size()));
-            list.addView(mixedRows(done));
-        }
     }
 
     /** 여러 카테고리가 섞인 목록 (카테고리 아이콘이 붙음) */

@@ -99,7 +99,7 @@ def key():
     ok('키를 넣으면 밀린 메모가 자동 정리돼요',done()=='done',last('status||error'))
     ok('보낸 요청에 내 키가 실려요',ailog()[-1]['key']=='TESTKEY123',ailog()[-1:])
     ok('항목 6개로 나뉘어 저장',sql('select count(*) from item')=='6',sql('select category,text from item'))
-    app(); shot('02_items'); ok('홈에 분류 칩이 보여요',has('다이소 2',3))
+    app(); shot('02_items'); ok('홈에 분류 칩이 보여요',has('다이소 2',3)); [sh('input swipe 540 1600 540 600 300') for _ in range(3)]; time.sleep(1); shot('02b_bottom'); ok('목록 아래에 사람 표시가 없어요',sql("select count(*) from item where person='엄마'")=='1' and not has('엄마'))
 
 def actions():
     "말로 완료·변경·삭제"
@@ -317,6 +317,8 @@ def size():
 def big():
     "많은 항목·화면"
     write('T_many'); done(); fresh(); shot('19_many'); ok('30개가 한 번에 들어와도 정상',int(sql("select count(*) from item where text like '물건%'"))==30); sh('settings put system font_scale 1.5'); time.sleep(2); fresh(); shot('20_bigfont'); ok('글자를 크게 해도 열려요',has('설정')); tap('설정'); shot('21_bigfont_settings'); back(); sh('settings put system font_scale 1.0'); time.sleep(1); sh('cmd uimode night yes'); fresh(); shot('22_dark'); ok('다크 모드에서도 열려요',has('설정')); sh('cmd uimode night no')
-for f in(setup,nokey,key,actions,check,itemmenu,cal,cats,errors,rec,quick,widgets,brief,alarm1,alarmpop,alarm2,alarm3,memo,size,big): sect(f)
+ONLY=[x for x in os.environ.get('ONLY','').split(',') if x]
+for f in(setup,nokey,key,actions,check,itemmenu,cal,cats,errors,rec,quick,widgets,brief,alarm1,alarmpop,alarm2,alarm3,memo,size,big):
+    if not ONLY or f.__name__ in ONLY: sect(f)
 cr=adb('logcat','-d','-b','crash'); ok('점검 내내 앱이 꺼진 적 없음',P not in cr,cr[:1500]); anr=sh('logcat -d | grep -i "ANR in '+P+'"'); ok('멈춤(ANR) 없음',not anr.strip(),anr[:300])
 f=[r for r in R if not r[0]]; open('shots/result.txt','w').write('\n'.join(('PASS ' if a else 'FAIL ')+b+('' if a else ' | '+c.replace('\n',' ')) for a,b,c in R)+f'\n합계 {len(R)}개 중 통과 {len(R)-len(f)}\n'+(cr if P in cr else ''))
