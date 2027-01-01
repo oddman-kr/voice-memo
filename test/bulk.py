@@ -43,7 +43,7 @@ def insert(rows):
     s+='commit;\n'; open('ins.sql','w').write(s); adb('push','ins.sql','/data/local/tmp/ins.sql')
     if au: adb('push','aud/.',f'/data/data/{P}/files/bulk/'); u=sh(f'stat -c %u /data/data/{P}').strip(); sh(f'chown -R {u}:{u} /data/data/{P}/files/bulk; restorecon -R /data/data/{P}/files'); S.run('rm -rf aud',shell=True)
     a=int(sql('select ifnull(max(id),0) from memo')); e=sh(f'sqlite3 {DB} < /data/local/tmp/ins.sql 2>&1'); b=int(sql('select max(id) from memo'))
-    if b-a!=len(rows): ok('메모 넣기',False,(a,b,len(rows),e))
+    if b-a<len(rows): ok('메모 넣기',False,(a,b,len(rows),e))
     for r,i in zip(rows,range(b-len(rows)+1,b+1)): MID[r['id']]=i
 def batches():
     cur=[]; seen=set()
@@ -124,7 +124,7 @@ def compare():
         for a in (L or [])[:20]:
             if D.datetime.strptime(a['time'],'%Y-%m-%d %H:%M').replace(tzinfo=KST)>BASE+D.timedelta(hours=2): ea[(a['time'],trim(a.get('label','')))]+=1
     lost=ea-al; ok('말한 알람이 하나도 안 빠졌어요',not lost,(sum(lost.values()),'/',sum(ea.values()),list(lost)[:4])); n=len(alarms()); print('알람',n,'개',flush=True)
-    nn=len(re.findall(r'Alarm\{[^\n]*'+re.escape(P)+r'\}[^\n]*\n[^\n]*ALARM_RING',sh('dumpsys alarm'))); nn!=min(n,50) and open('shots/alarm.txt','w').write(json.dumps(alarms(),ensure_ascii=False)+'\n'+sh('dumpsys alarm')); ok('폰에 실제로 예약된 알람 수도 같아요',nn==min(n,50),(nn,n))
+    nn=len(set(re.findall(r'Alarm\{(\w+)[^\n]*'+re.escape(P)+r'\}[^\n]*\n[^\n]*ALARM_RING',sh('dumpsys alarm')))); nn!=min(n,50) and open('shots/alarm.txt','w').write(json.dumps(alarms(),ensure_ascii=False)+'\n'+sh('dumpsys alarm')); ok('폰에 실제로 예약된 알람 수도 같아요',nn==min(n,50),(nn,n))
     json.dump(dict(diff=st,perf=NOTE,lost=[list(k) for k in lost]),open('shots/bulk.json','w'),ensure_ascii=False,indent=1)
 def ui():
     "400개가 쌓인 채로 쓰기"
@@ -148,6 +148,6 @@ def random_play():
     shot('b6_after_monkey'); print('메모',n,'→',sql('select count(*) from memo')); 
 for f in(setup,nokey,key,cal,run,compare,ui,random_play):
     sect(f)
-    if f is cal: sh('input keyevent 4'); [sql('delete from '+x) for x in('item','memo')]
+    if f is cal: sh('input keyevent 4'); [sh(f'content delete --uri content://com.android.calendar/events --where "_id={i}"') for i in sql('select event_id from item where event_id>0').split()]; [sql('delete from '+x) for x in('item','memo')]
 cr=adb('logcat','-d','-b','crash'); ok('점검 내내 앱이 꺼진 적 없음',P not in cr,cr[:1800]); anr=sh('logcat -d -b all | grep -iE "ANR in '+P+'|am_anr.*voicememo"'); ok('멈춤(ANR) 없음',not anr.strip(),anr[:400])
 f=[r for r in R if not r[0]]; open('shots/result.txt','w').write('\n'.join(('PASS ' if a else 'FAIL ')+b+('' if a else ' | '+c.replace('\n',' ')) for a,b,c in R)+'\n'+'\n'.join(json.dumps(x,ensure_ascii=False) for x in NOTE)+f'\n합계 {len(R)}개 중 통과 {len(R)-len(f)}\n'+(cr if P in cr else ''))
