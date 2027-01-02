@@ -1,5 +1,7 @@
 """PC 연동·첨부·사람 연결 점검. 가상 폰은 실제 서버에 붙고, 이 스크립트가 PC와 상대 폰 노릇을 해요. 끝나면 서버에서 지워요."""
-import sys,random,io,uuid,base64
+import sys,random,io,uuid,base64,subprocess
+try: import PIL
+except ImportError: subprocess.run([sys.executable,'-m','pip','install','-q','--break-system-packages','pillow'])
 sys.path.insert(0,'test')
 exec(open('test/full.py').read().split('ONLY=[x for x')[0])
 from server_test import call as _call
@@ -63,8 +65,7 @@ def offline():
 
 def photos():
     "사진·영상"
-    try: open('p1.jpg','wb').write(jpg(3000,2000,(255,179,193)))
-    except ImportError: S.run([sys.executable,'-m','pip','install','-q','pillow']); open('p1.jpg','wb').write(jpg(3000,2000,(255,179,193)))
+    open('p1.jpg','wb').write(jpg(3000,2000,(255,179,193)))
     S.run('ffmpeg -y -v error -f lavfi -i testsrc=duration=2:size=320x240:rate=10 -pix_fmt yuv420p v1.mp4 || (sudo apt-get install -y -qq ffmpeg && ffmpeg -y -v error -f lavfi -i testsrc=duration=2:size=320x240:rate=10 -pix_fmt yuv420p v1.mp4)',shell=True)
     sh('mkdir -p /sdcard/Pictures'); adb('push','p1.jpg','/sdcard/Pictures/p1.jpg'); adb('push','v1.mp4','/sdcard/Pictures/v1.mp4')
     for f in('p1.jpg','v1.mp4'): sh(f'content call --uri content://media --method scan_file --arg /sdcard/Pictures/{f}')
