@@ -31,7 +31,7 @@ def upg():
     "쓰던 버전 위에 덮어 깔기"
     global setup
     U.urlretrieve('https://github.com/oddman-kr/voice-memo/releases/download/app-v44/voicememo-v1.0.44.apk','old.apk'); adb('root'); time.sleep(3); adb('wait-for-device'); sh('settings put secure show_ime_with_hard_keyboard 0'); print(adb('install','-g','old.apk',t=180)); until(lambda:(app(),has('설정',3))[1],150)
-    write('T_before'); time.sleep(3); n=sql('select count(*) from memo'); v=sql('pragma user_version'); sql("insert into item(memo_id,category,text,created) values(1,'다이소','옛 항목',1)"); print(adb('install','-r','-g','mock.apk',t=180)); app(); ok('메모가 그대로, 저장소가 새 모양으로',n=='1' and sql('select count(*) from memo')=='1' and int(sql('pragma user_version'))>int(v) and sql("select text from item")=='옛 항목',(n,v,sql('pragma user_version'))); ok('옛 항목이 보여요',has('옛 항목',5)); sh(f'pm clear {P}')
+    write('T_before'); time.sleep(3); n=sql('select count(*) from memo'); v=sql('pragma user_version'); sql("insert into item(memo_id,category,text,created) values(1,'다이소','옛 항목',1)"); print(adb('install','-r','-g','mock.apk',t=180)); print(S.run(['adb','install','-r','-g','mock.apk'],capture_output=True).stderr[:300]); app(); ok('메모가 그대로, 저장소가 새 모양으로',n=='1' and sql('select count(*) from memo')=='1' and int(sql('pragma user_version'))>int(v) and sql("select text from item")=='옛 항목',(n,v,sql('pragma user_version'))); ok('옛 항목이 보여요',has('옛 항목',5)); sh(f'pm clear {P}')
 
 def solo():
     "사람만 연결하면 메모는 안 올라감"

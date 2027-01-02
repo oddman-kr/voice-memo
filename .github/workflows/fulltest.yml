@@ -31,7 +31,7 @@ jobs:
           for w in Regular Medium SemiBold Bold; do curl -fsSL -o $d/pretendard_$(echo $w | tr 'A-Z' 'a-z').otf "https://raw.githubusercontent.com/orioncactus/pretendard/v1.3.9/packages/pretendard/dist/public/static/Pretendard-$w.otf"; done
           sed -i 's#https://generativelanguage.googleapis.com#http://10.0.2.2:8099#' android/app/src/main/java/kr/oddman/voicememo/Gemini.java
           sed -i 's#<application#<application android:usesCleartextTraffic="true"#' android/app/src/main/AndroidManifest.xml
-          gradle -p android assembleRelease --no-daemon -q
+          GITHUB_RUN_NUMBER=9999 gradle -p android assembleRelease --no-daemon -q
           cp android/app/build/outputs/apk/release/app-release.apk mock.apk
       - name: KVM 켜기
         run: |
