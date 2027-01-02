@@ -82,15 +82,19 @@ def photos():
     share('image/jpeg',f'-d content://media/external/images/media/{img[-1]} --eu android.intent.extra.STREAM content://media/external/images/media/{img[-1]}'); ok('사진 공유 → AI가 읽어 항목으로',until(lambda:sql("select amount from item where text='도시가스 요금'"),40)=='32,410원',(last('status||ifnull(error,\'\')'),ailog()[-1])); ok('AI에 사진이 갔어요',ailog()[-1]['pics']==1,ailog()[-1]); ok('큰 사진은 줄여서 저장',sql('select w||mime from att order by id desc limit 1')=='2048image/jpeg',sql('select * from att'))
     fresh(); ok('목록에 작은 사진',find('사진') or [sh('input swipe 540 1600 540 1100 300') for _ in range(4)] and find('사진')); shot('l6_row'); ok('PC로 올라감',until(lambda:[x for x in pc.pull().all('att').values() if x['up']],60)); a=[k for k,v in pc.all('att').items() if v['up']][0]; r=call(pc.t,'down',ids=[a])[1]; b=U.urlopen(r['urls'][a]).read(); ok('PC에서 열리는 사진',b[:2]==b'\xff\xd8' and len(b)>5000,len(b))
     tap('사진'); time.sleep(2); shot('l7_viewer'); ok('크게 보기',has('공유하기')); back()
-    share('video/mp4',f'-d content://media/external/video/media/{vid[-1]} --eu android.intent.extra.STREAM content://media/external/video/media/{vid[-1]}'); ok('영상 공유',until(lambda:sql("select count(*) from att where mime like 'video/%' and dur>1000"),30)=='1',sql('select * from att')); time.sleep(4)
+    share('video/mp4',f'-d content://media/external/video/media/{vid[-1]} --eu android.intent.extra.STREAM content://media/external/video/media/{vid[-1]}'); ok('영상 공유',until(lambda:sql("select count(*) from att where mime like 'video/%' and dur>1000")=='1',30),sql('select * from att')); time.sleep(4)
     # 앱 안에서 고르기
     fresh(); tap('글로 적기',wait=3); time.sleep(1); hide(); tap('사진·영상 넣기'); shot('l8_menu'); tap('갤러리에서 고르기'); time.sleep(4); shot('l9_picker'); ns=nodes(); g=[x for x in ns if re.search(r'(?i)photo taken|photo|사진',x['d']) and x['y']>500 and x['b'][2]-x['b'][0]>150 and x['b'][2]-x['b'][0]<700]; print([x['d'] for x in g][:5]); g and tapn(g[0]); time.sleep(1); (tap('Add (1)') or tap('Add*') or tap('추가*') or tap('Done')); time.sleep(4); shot('l10_draft'); ok('쓰는 창에 붙음',sql('select count(*) from att where memo_id=-1')=='1',sql('select id,memo_id,mime from att'))
     back() if not has('저장하고 정리하기') else None; fresh(); tap('글로 적기',wait=3); ok('창을 닫았다 열어도 붙인 사진이 남음',has('사진',3)); hide(); tap('저장하고 정리하기',wait=2); done(); ok('사진만으로 저장',sql('select count(*) from att where memo_id=-1')=='0' and last()=='done',last('status||ifnull(error,\'\')'))
+    # 카메라로 찍기
+    fresh(); tap('글로 적기',wait=3); time.sleep(1); hide(); tap('사진·영상 넣기'); tap('사진 찍기'); time.sleep(6)
+    for w in('While using the app','Next','NEXT','OK','Got it'): tap(w) if has(w) else None
+    shot('l10b_camera'); ok('카메라가 열려요',any('camera' in n['p'].lower() for n in nodes()),[n['p'] for n in nodes()][:3]); sh('input keyevent 27'); time.sleep(5); shot('l10c_shot'); n=find('Done') or find('OK') or find('Save'); n and tapn(n); time.sleep(4); ok('찍은 사진이 붙어요',sql('select count(*) from att where memo_id=-1')=='1',[(n['t'],n['d']) for n in nodes()][:12]); fresh(); tap('글로 적기',wait=3); hide(); tap('저장하고 정리하기',wait=2); done()
     # PC에서 붙인 사진
-    i=pc.item('도시가스 요금')[0][0]; f=u(); d=open('test/pc.jpg','rb').read(); r=call(pc.t,'up',id=f,size=len(d))[1]
+    i=pc.item('도시가스 요금')[0][0]; pc.put(i,'item',text='PC에서 붙임'); f=u(); d=open('test/pc.jpg','rb').read(); r=call(pc.t,'up',id=f,size=len(d))[1]
     for k in('thumb','file'): U.urlopen(U.Request(r[k],d,{'Content-Type':'image/jpeg','x-upsert':'true'},method='PUT'))
     pc.put(f,'att',owner=i,name='PC.jpg',mime='image/jpeg',size=len(d),w=640,h=400,dur=0,created=int(time.time()*1000),up=True); ok('PC에서 붙인 사진이 폰에 내려옴',until(lambda:f+'.t.jpg' in sh(f'ls /data/data/{P}/files/att'),40),sh(f'ls /data/data/{P}/files/att'))
-    fresh(); tap('도시가스 요금',scroll=8); time.sleep(2); shot('l11_note'); ok('열면 두 장이 보임',len([n for n in nodes() if n['d']=='사진'])>=2); back()
+    fresh(); tap('PC에서 붙임',scroll=8); time.sleep(3); shot('l11_note'); ok('열면 두 장이 보임',len([n for n in nodes() if n['d']=='사진'])>=2); back()
     pc.rm(f,'att'); ok('PC에서 지우면 폰 파일도',until(lambda:f not in sh(f'ls /data/data/{P}/files/att'),40))
 
 def people():
