@@ -41,7 +41,7 @@ public class ShareActivity extends Activity {
             int ok = 0, bad = 0;
             boolean big = false;
             for (Uri u : uris.subList(0, Math.min(20, uris.size()))) {
-                try { Att.add(this, u, id, 0); ok++; } catch (Att.TooBig e) { big = true; bad++; } catch (Exception e) { bad++; }
+                try { Att.add(this, u, id, 0); ok++; } catch (Att.TooBig e) { big = true; bad++; } catch (Exception e) { bad++; android.util.Log.w("eumme", "share", e); }
             }
             if (text.isEmpty() && ok == 0) Db.get(this).deleteMemo(this, id);
             else if (Prefs.key(this).isEmpty()) Db.get(this).setStatus(id, "nokey", null);

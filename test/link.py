@@ -77,7 +77,7 @@ def photos():
             if m: return m
         print(o[:300]); return []
     img=ids('images'); vid=ids('video'); print(img,vid)
-    share=lambda t,x:print(sh(f'am start -W -n {P}/.ShareActivity -a android.intent.action.SEND -t {t} --grant-read-uri-permission {x}'))
+    share=lambda t,x:print(sh(f'su 2000 am start -W -n {P}/.ShareActivity -a android.intent.action.SEND -t {t} --grant-read-uri-permission {x}'))
     n=int(sql('select count(*) from memo')); share('text/plain','--es android.intent.extra.TEXT T_items_from_kakao'); time.sleep(3); ok('카톡 글 공유 → 메모',int(sql('select count(*) from memo'))==n+1 and 'kakao' in last('transcript'),last('transcript'))
     share('image/jpeg',f'-d content://media/external/images/media/{img[-1]} --eu android.intent.extra.STREAM content://media/external/images/media/{img[-1]}'); ok('사진 공유 → AI가 읽어 항목으로',until(lambda:sql("select amount from item where text='도시가스 요금'"),40)=='32,410원',(last('status||ifnull(error,\'\')'),ailog()[-1])); ok('AI에 사진이 갔어요',ailog()[-1]['pics']==1,ailog()[-1]); ok('큰 사진은 줄여서 저장',sql('select w||mime from att order by id desc limit 1')=='2048image/jpeg',sql('select * from att'))
     fresh(); ok('목록에 작은 사진',find('사진') or [sh('input swipe 540 1600 540 1100 300') for _ in range(4)] and find('사진')); shot('l6_row'); ok('PC로 올라감',until(lambda:[x for x in pc.pull().all('att').values() if x['up']],60)); a=[k for k,v in pc.all('att').items() if v['up']][0]; r=call(pc.t,'down',ids=[a])[1]; b=U.urlopen(r['urls'][a]).read(); ok('PC에서 열리는 사진',b[:2]==b'\xff\xd8' and len(b)>5000,len(b))
