@@ -111,7 +111,7 @@ def people():
 
 def late():
     "늦게 오는 알람"
-    fresh(); home(); sh(f'am kill {P}'); z=u(); call(B.t,'send',to=W['acct']['acct'],id=z,kind='alarm',data={'text':'늦은약','at':int((time.time()+8)*1000)}); time.sleep(25); sh(f'cmd jobscheduler run -f {P} 41'); ok('늦게 온 알람은 바로 울려요',until(ringing,30)); ok('늦었다고 알려줌','늦게 왔어요' in notifs()); shot('l20_late'); sh('input keyevent 3'); app(); [tap('끄기') for _ in range(1) if has('끄기')]; sh(f'am force-stop {P}')
+    fresh(); home(); sh(f'am kill {P}'); z=u(); call(B.t,'send',to=W['acct']['acct'],id=z,kind='alarm',data={'text':'늦은약','at':int((time.time()+8)*1000)}); time.sleep(25); sh(f'cmd jobscheduler run -f {P} 41'); ok('늦게 온 알람은 바로 울려요',until(ringing,30)); ok('늦었다고 알려줌','늦게 왔어요' in notifs()); shot('l20_late'); sh('input keyevent 3'); app(); tap('알람 끄기',wait=4); time.sleep(1)
     app(); write('T_send'); until(lambda:sql("select count(*) from post where state='ask'")=='2',40); sql("select 1"); n0=set(B.pull().posts); fresh(); k=sql("select id from post where state='ask' and kind='alarm'"); home()
     sh(f'am broadcast -a kr.oddman.voicememo.POST_SEND -n {P}/.Alerts --es id {k}'); ok('알림에서 보내기를 눌러도 감',until(lambda:k in {p['id'] for p in _call(B.t,'sync',psince=0)[1]['posts']},20))
 
