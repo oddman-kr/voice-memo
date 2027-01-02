@@ -70,14 +70,19 @@ def offline():
 def photos():
     "사진·영상"
     sh('mkdir -p /sdcard/Pictures'); adb('push','test/p1.jpg','/sdcard/Pictures/p1.jpg'); adb('push','test/v1.mp4','/sdcard/Pictures/v1.mp4')
-    for f in('p1.jpg','v1.mp4'): sh(f'content call --uri content://media --method scan_file --arg /sdcard/Pictures/{f}')
-    time.sleep(3); img=re.findall(r'_id=(\d+)',sh('content query --uri content://media/external/images/media --projection _id')); vid=re.findall(r'_id=(\d+)',sh('content query --uri content://media/external/video/media --projection _id')); print(img,vid)
-    share=lambda t,x:sh(f'am start -W -n {P}/.ShareActivity -a android.intent.action.SEND -t {t} --grant-read-uri-permission {x}')
+    def ids(kind):
+        for _ in range(12):
+            for f in('p1.jpg','v1.mp4'): sh(f'content call --uri content://media --method scan_file --arg /sdcard/Pictures/{f}'); sh(f'am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/{f}')
+            time.sleep(3); o=sh(f'content query --uri content://media/external/{kind}/media --projection _id:_display_name'); m=re.findall(r'_id=(\d+)',o)
+            if m: return m
+        print(o[:300]); return []
+    img=ids('images'); vid=ids('video'); print(img,vid)
+    share=lambda t,x:print(sh(f'am start -W -n {P}/.ShareActivity -a android.intent.action.SEND -t {t} --grant-read-uri-permission {x}'))
     n=int(sql('select count(*) from memo')); share('text/plain','--es android.intent.extra.TEXT T_items_from_kakao'); time.sleep(3); ok('카톡 글 공유 → 메모',int(sql('select count(*) from memo'))==n+1 and 'kakao' in last('transcript'),last('transcript'))
-    share('image/jpeg',f'--eu android.intent.extra.STREAM content://media/external/images/media/{img[-1]}'); ok('사진 공유 → AI가 읽어 항목으로',until(lambda:sql("select amount from item where text='도시가스 요금'"),40)=='32,410원',(last('status||ifnull(error,\'\')'),ailog()[-1])); ok('AI에 사진이 갔어요',ailog()[-1]['pics']==1,ailog()[-1]); ok('큰 사진은 줄여서 저장',sql('select w||mime from att order by id desc limit 1')=='2048image/jpeg',sql('select * from att'))
+    share('image/jpeg',f'-d content://media/external/images/media/{img[-1]} --eu android.intent.extra.STREAM content://media/external/images/media/{img[-1]}'); ok('사진 공유 → AI가 읽어 항목으로',until(lambda:sql("select amount from item where text='도시가스 요금'"),40)=='32,410원',(last('status||ifnull(error,\'\')'),ailog()[-1])); ok('AI에 사진이 갔어요',ailog()[-1]['pics']==1,ailog()[-1]); ok('큰 사진은 줄여서 저장',sql('select w||mime from att order by id desc limit 1')=='2048image/jpeg',sql('select * from att'))
     fresh(); ok('목록에 작은 사진',find('사진') or [sh('input swipe 540 1600 540 1100 300') for _ in range(4)] and find('사진')); shot('l6_row'); ok('PC로 올라감',until(lambda:[x for x in pc.pull().all('att').values() if x['up']],60)); a=[k for k,v in pc.all('att').items() if v['up']][0]; r=call(pc.t,'down',ids=[a])[1]; b=U.urlopen(r['urls'][a]).read(); ok('PC에서 열리는 사진',b[:2]==b'\xff\xd8' and len(b)>5000,len(b))
     tap('사진'); time.sleep(2); shot('l7_viewer'); ok('크게 보기',has('공유하기')); back()
-    share('video/mp4',f'--eu android.intent.extra.STREAM content://media/external/video/media/{vid[-1]}'); ok('영상 공유',until(lambda:sql("select count(*) from att where mime like 'video/%' and dur>1000"),30)=='1',sql('select * from att')); time.sleep(4)
+    share('video/mp4',f'-d content://media/external/video/media/{vid[-1]} --eu android.intent.extra.STREAM content://media/external/video/media/{vid[-1]}'); ok('영상 공유',until(lambda:sql("select count(*) from att where mime like 'video/%' and dur>1000"),30)=='1',sql('select * from att')); time.sleep(4)
     # 앱 안에서 고르기
     fresh(); tap('글로 적기',wait=3); time.sleep(1); hide(); tap('사진·영상 넣기'); shot('l8_menu'); tap('갤러리에서 고르기'); time.sleep(4); shot('l9_picker'); ns=nodes(); g=[x for x in ns if re.search(r'(?i)photo taken|photo|사진',x['d']) and x['y']>500 and x['b'][2]-x['b'][0]>150 and x['b'][2]-x['b'][0]<700]; print([x['d'] for x in g][:5]); g and tapn(g[0]); time.sleep(1); (tap('Add (1)') or tap('Add*') or tap('추가*') or tap('Done')); time.sleep(4); shot('l10_draft'); ok('쓰는 창에 붙음',sql('select count(*) from att where memo_id=-1')=='1',sql('select id,memo_id,mime from att'))
     back() if not has('저장하고 정리하기') else None; fresh(); tap('글로 적기',wait=3); ok('창을 닫았다 열어도 붙인 사진이 남음',has('사진',3)); hide(); tap('저장하고 정리하기',wait=2); done(); ok('사진만으로 저장',sql('select count(*) from att where memo_id=-1')=='0' and last()=='done',last('status||ifnull(error,\'\')'))
