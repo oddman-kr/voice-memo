@@ -1,5 +1,5 @@
 // 음메 연동 서버: 요청마다 하는 일
-import { Bad, CORS, FILE_MAX, json, limit, newDevice, pickCode, ping, QUOTA, REC_MAX, removeFiles, sha, rnd, sql, store, str, TYPES, URL_, uuid } from "./lib.ts";
+import { Bad, CORS, FILE_MAX, json, limit, newDevice, pickCode, ping, QUOTA, REC_MAX, removeFiles, sha, rnd, sql, store, str, TYPES, URL_, uuid, wake } from "./lib.ts";
 
 const friendRows = (acct: string) => sql`
   select f.peer id, f.nick, f.rel, f.allow_todo, f.allow_alarm, a.name,
@@ -19,7 +19,7 @@ const canon = (v: Any): string => Array.isArray(v) ? `[${v.map(canon).join()}]`
 async function sync(me: Any, body: Any) {
   const push: Any[] = Array.isArray(body.push) ? body.push.slice(0, 500) : [];
   const gone: string[] = [];
-  let changed = false;
+  let changed = false, urgent = false;
   if (push.length) {
     // 수백 개가 한꺼번에 와도 빠르게: 한 번에 읽고, 여기서 합치고, 한 번에 써요
     const clean = push.filter((p) => TYPES.includes(String(p?.type))).map((p) => ({
@@ -42,6 +42,7 @@ async function sync(me: Any, body: Any) {
         if (p.del && now.type === "att") gone.push(p.id);
         have.set(p.id, now);
         out.set(p.id, now);
+        if (now.type === "alarm") urgent = true;
       }
       if (!out.size) return;
       await tx`insert into eumme.rec(acct, id, type, data, deleted, seq)
@@ -57,6 +58,7 @@ async function sync(me: Any, body: Any) {
     sql`select id, src, dst, kind, data, state, touched, (extract(epoch from created)*1000)::bigint created
     from eumme.post where (src=${me.acct} or dst=${me.acct}) and touched > ${psince} order by touched limit 200`, friendRows(me.acct)]);
   if (changed) ping([me.chan]);
+  if (changed && me.kind === "web") wake(me.acct, urgent);
   return {
     recs: recs.map((r: Any) => ({ id: r.id, type: r.type, seq: Number(r.seq), ...(r.deleted ? { del: true } : { data: r.data }) })),
     seq: recs.length ? Number(recs[recs.length - 1].seq) : since, more: recs.length === 500 || posts.length === 200,
@@ -84,7 +86,7 @@ Deno.serve(async (req) => {
     const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "?";
 
     if (b.action === "open") {
-      await limit("open:" + ip, 20, 86400);
+      await limit("open:" + ip, 200, 86400);
       return json(200, await sql.begin(async (tx: Any) => {
         const [a] = await tx`insert into eumme.acct(name, chan) values(${str(b.name, 20)}, ${"eumme-" + rnd(20)}) returning id, chan, name`;
         return { acct: a.id, chan: a.chan, name: a.name, ...await newDevice(tx, a.id, "phone", str(b.label, 40)) };
@@ -124,6 +126,14 @@ Deno.serve(async (req) => {
       case "sync": return json(200, await sync(me, b));
       case "name": {
         await sql`update eumme.acct set name=${str(b.name, 20)} where id=${me.acct}`;
+        return json(200, { ok: true });
+      }
+      case "push_set": {
+        phoneOnly();
+        const t = String(b.token ?? "");
+        if (!/^[\w:.-]{20,1000}$/.test(t)) throw new Bad(400, "bad_request", "잘못된 요청이에요");
+        await sql`update eumme.dev set push=null where push=${t} and id<>${me.dev}`;
+        await sql`update eumme.dev set push=${t} where id=${me.dev}`;
         return json(200, { ok: true });
       }
       case "pair_new": {
@@ -191,6 +201,7 @@ Deno.serve(async (req) => {
         });
         const [p] = await sql`select chan from eumme.acct where id=${i.acct}`;
         ping([p?.chan, me.chan]);
+        wake(i.acct, true);
         return json(200, { ok: true, friends: await friendRows(me.acct) });
       }
       case "friend_set": {
@@ -228,13 +239,14 @@ Deno.serve(async (req) => {
         await limit("send:" + me.acct + to, 100, 86400);
         await sql`insert into eumme.post(id, src, dst, kind, data) values(${id}, ${me.acct}, ${to}, ${kind}, ${sql.json(data)}) on conflict (id) do nothing`;
         ping([f.chan, me.chan]);
+        wake(to, true);
         return json(200, { ok: true });
       }
       case "post_set": {
         const st = ["got", "done", "declined"].includes(b.state) ? b.state : null;
         if (!st) throw new Bad(400, "bad_request", "잘못된 요청이에요");
         const [p] = await sql`update eumme.post set state=${st}, touched=nextval('eumme.post_seq') where id=${uuid(b.id)} and dst=${me.acct} and state<>${st} returning src`;
-        if (p) { const [a] = await sql`select chan from eumme.acct where id=${p.src}`; ping([a?.chan]); }
+        if (p) { const [a] = await sql`select chan from eumme.acct where id=${p.src}`; ping([a?.chan]); wake(p.src, true); }
         return json(200, { ok: true });
       }
       case "wipe": {

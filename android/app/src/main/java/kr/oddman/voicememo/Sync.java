@@ -502,11 +502,23 @@ public class Sync {
             n.state = st;
             db.savePost(n);
             if (done && old != null) note(c, n, nick + "님이 완료했어요", n.text);
+            if ("got".equals(st) && sp(c).contains("warn_" + id)) {
+                sp(c).edit().remove("warn_" + id).apply();
+                note(c, n, "이제 " + nick + "님 폰에 들어갔어요", what(n));
+            }
             return ch;
         }
         if (n.lid == 0 && old == null) {
             if ("alarm".equals(n.kind)) {
-                if (n.at < System.currentTimeMillis() - 60_000) {
+                long now = System.currentTimeMillis();
+                if (n.at < now && n.at > now - 3_600_000) { // 조금 늦게 왔으면 놓치지 않게 지금 울려요
+                    Alarms.Alarm a = Alarms.add(c, now + 3000, n.text, 0);
+                    a.from = nick;
+                    a.edited = true;
+                    Alarms.update(c, a);
+                    n.lid = a.id;
+                    note(c, n, nick + "님이 맞춘 알람이 늦게 왔어요", "원래 시각 " + Alarms.when(n.at) + (n.text.isEmpty() ? "" : " · " + n.text));
+                } else if (n.at < now) {
                     Alarms.late(c, n.text, n.at, nick + "님이 보냈는데 늦게 받았어요");
                     n.lid = -1;
                 } else {
@@ -560,6 +572,7 @@ public class Sync {
             try {
                 Net.call(token(c), "send", new JSONObject().put("to", p.peer).put("id", p.id).put("kind", p.kind).put("data", d));
                 p.state = "sent";
+                if ("alarm".equals(p.kind)) checkLater(c, p.id);
                 Classifier.toast(c, p.nick + "님에게 보냈어요");
             } catch (Net.Bad e) {
                 if (e.status == 401 || e.later()) throw e;
@@ -591,7 +604,21 @@ public class Sync {
         return p;
     }
 
-    static final String ACT_SEND = "kr.oddman.voicememo.POST_SEND", ACT_DROP = "kr.oddman.voicememo.POST_DROP";
+    static final String ACT_SEND = "kr.oddman.voicememo.POST_SEND", ACT_DROP = "kr.oddman.voicememo.POST_DROP", ACT_CHECK = "kr.oddman.voicememo.POST_CHECK";
+
+    /** 알람은 시간이 중요하니까, 1분 뒤에도 상대 폰에 안 들어갔으면 보낸 사람에게 알려줘요 */
+    private static void checkLater(Context c, String id) {
+        android.app.AlarmManager am = c.getSystemService(android.app.AlarmManager.class);
+        am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 60_000, act(c, ACT_CHECK, id));
+    }
+
+    static void check(Context c, String id) {
+        now(c);
+        Db.Post p = Db.get(c).post(id);
+        if (p == null || !"sent".equals(p.state)) return;
+        sp(c).edit().putBoolean("warn_" + id, true).apply();
+        note(c, p, "아직 " + p.nick + "님 폰에 안 들어갔어요", what(p) + "\n상대 폰이 꺼졌거나 인터넷이 끊겼을 수 있어요. 급하면 전화해 주세요.");
+    }
 
     static void answer(Context c, String id, boolean send) {
         Db.Post p = Db.get(c).post(id);

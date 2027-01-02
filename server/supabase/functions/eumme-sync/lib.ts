@@ -51,6 +51,46 @@ export function ping(chans: string[]) {
   (globalThis as any).EdgeRuntime?.waitUntil?.(p);
 }
 
+// ---------- 닫힌 앱 깨우기 (FCM). 비밀값 EUMME_FCM(서비스 계정 JSON)이 없으면 아무 일도 안 해요 ----------
+const b64 = (x: string | Uint8Array) => btoa(typeof x === "string" ? x : String.fromCharCode(...x)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+let fcm: { at: number; token: string; project: string } | null = null;
+async function fcmToken() {
+  if (fcm && fcm.at > Date.now()) return fcm;
+  const raw = Deno.env.get("EUMME_FCM");
+  if (!raw) return null;
+  const k = JSON.parse(raw), now = Math.floor(Date.now() / 1000);
+  const head = b64(JSON.stringify({ alg: "RS256", typ: "JWT" })) + "." +
+    b64(JSON.stringify({ iss: k.client_email, scope: "https://www.googleapis.com/auth/firebase.messaging", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 }));
+  const der = Uint8Array.from(atob(k.private_key.replace(/-----[^-]+-----|\s/g, "")), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(head)));
+  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: head + "." + b64(sig) }) });
+  const j = await r.json();
+  if (!r.ok) throw new Error("fcm token " + j.error);
+  return fcm = { at: Date.now() + 50 * 60_000, token: j.access_token, project: k.project_id };
+}
+
+/** 폰을 바로 깨워 받아가게 해요. 내용은 싣지 않아요. urgent가 아니면 1분에 한 번만 */
+export function wake(acct: string, urgent: boolean) {
+  const p = (async () => {
+    const f = await fcmToken();
+    if (!f) return;
+    const list = await sql`update eumme.dev set pushed=now() where acct=${acct} and kind='phone' and push is not null
+      and (${urgent} or pushed is null or pushed < now() - interval '1 minute') returning id, push`;
+    for (const d of list) {
+      const r = await fetch(`https://fcm.googleapis.com/v1/projects/${f.project}/messages:send`, {
+        method: "POST", headers: { Authorization: `Bearer ${f.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ message: { token: d.push, data: { t: "sync" }, android: { priority: urgent ? "HIGH" : "NORMAL", ttl: "86400s", collapse_key: "sync" } } }),
+      });
+      const t = await r.text();
+      if (r.status === 404 || t.includes("UNREGISTERED")) await sql`update eumme.dev set push=null where id=${d.id} and push=${d.push}`;
+      else if (!r.ok) console.error("fcm", r.status, t.slice(0, 300));
+    }
+  })().catch((e) => console.error("wake", e));
+  // deno-lint-ignore no-explicit-any
+  (globalThis as any).EdgeRuntime?.waitUntil?.(p);
+}
+
 export const store = (path: string, body: unknown, method = "POST", extra: Record<string, string> = {}) =>
   fetch(`${URL_}/storage/v1${path}`, {
     method, headers: { Authorization: `Bearer ${SRV}`, apikey: SRV, "Content-Type": "application/json", ...extra }, body: JSON.stringify(body),

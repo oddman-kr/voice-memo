@@ -15,6 +15,7 @@ public class SyncJob extends JobService {
         JobScheduler js = c.getSystemService(JobScheduler.class);
         if (js == null) return;
         if (!Sync.on(c)) { js.cancel(ID); js.cancel(WIFI); return; }
+        Push.register(c);
         ComponentName me = new ComponentName(c, SyncJob.class);
         if (js.getPendingJob(ID) == null)
             js.schedule(new JobInfo.Builder(ID, me).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(15 * 60_000L).setPersisted(true).build());

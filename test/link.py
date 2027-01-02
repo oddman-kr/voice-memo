@@ -109,6 +109,18 @@ def people():
     home(); sh(f'am start -n {P}/.MainActivity'); write('T_send'); ok('말로 부탁하면 확인 카드',until(lambda:sql("select count(*) from post where state='ask'")=='2',40),sql('select * from post')); ok('AI에 연결된 사람을 알려줌',ailog()[-1]['friends']); fresh(); ok('보낼까요?',has('Mom님에게 보낼까요?',5)); shot('l16_ask'); tap('보내기'); ok('누르면 감',until(lambda:len([p for p in B.pull().posts.values() if not p['mine']])==1,40),B.posts); tap('취소'); ok('취소하면 안 감',until(lambda:sql("select count(*) from post where state='ask'")=='0',10)); time.sleep(5); ok('하나만 감',len([p for p in B.pull().posts.values() if not p['mine']])==1)
     C=PC(call(None,'open',name='지훈',label='폰')[1]['token']); c=call(C.t,'invite_new',name='지훈',nick='정열',rel='친구')[1]['code']; sh(f'am start -a android.intent.action.VIEW -d "eumme://invite/{c}"'); ok('초대 링크를 누르면 앱이 열려요',until(lambda:has('지훈님과 연결할까요?'),25)); shot('l17_accept'); tap('연결하기',scroll=6); ok('링크로 연결',until(lambda:len(C.pull().friends)==1,25)); W['C']=C; shot('l18_people2')
 
+def late():
+    "늦게 오는 알람"
+    fresh(); home(); sh(f'am kill {P}'); z=u(); call(B.t,'send',to=W['acct']['acct'],id=z,kind='alarm',data={'text':'늦은약','at':int((time.time()+8)*1000)}); time.sleep(25); sh(f'cmd jobscheduler run -f {P} 41'); ok('늦게 온 알람은 바로 울려요',until(ringing,30)); ok('늦었다고 알려줌','늦게 왔어요' in notifs()); shot('l20_late'); sh('input keyevent 3'); app(); [tap('끄기') for _ in range(1) if has('끄기')]; sh(f'am force-stop {P}')
+    app(); write('T_send'); until(lambda:sql("select count(*) from post where state='ask'")=='2',40); sql("select 1"); n0=set(B.pull().posts); fresh(); k=sql("select id from post where state='ask' and kind='alarm'"); home()
+    sh(f'am broadcast -a kr.oddman.voicememo.POST_SEND -n {P}/.Alerts --es id {k}'); ok('알림에서 보내기를 눌러도 감',until(lambda:k in {p['id'] for p in _call(B.t,'sync',psince=0)[1]['posts']},20))
+
+def nowarn():
+    "상대가 아직 못 받았을 때"
+    C=PC(call(None,'open',name='꺼진폰',label='폰')[1]['token']); W['D']=C; c=call(C.t,'invite_new',name='꺼진폰',nick='정열')[1]['code']; t=re.search(r'name="token">([^<]+)',pref('sync'))[1]; call(t,'invite_accept',code=c,name='JY',nick='꺼진폰'); fresh(); until(lambda:'꺼진폰' in pref('sync'),30)
+    f=[x for x in json.loads(re.search(r'name="friends">(.*?)</string>',pref('sync'),re.S)[1]) if x['nick']=='꺼진폰'][0]; k=u(); at=int((time.time()+3600)*1000); sql(f"insert into post(id,mine,peer,nick,kind,text,at,created,lid,state) values('{k}',1,'{f['id']}','꺼진폰','alarm','약',{at},{at},0,'queue')"); fresh(); until(lambda:sql(f"select state from post where id='{k}'")=='sent',20); home(); ok('1분 뒤 아직이라고 알려줌',until(lambda:'아직 꺼진폰님 폰에' in notifs(),120),sql(f"select * from post where id='{k}'")); shot('l21_warn')
+    call(C.t,'sync'); call(C.t,'post_set',id=k,state='got'); app(); ok('들어가면 다시 알려줌',until(lambda:'이제 꺼진폰님 폰에' in notifs(),40))
+
 def chaos():
     "마구 섞기 (양쪽에서 고치고, 앱을 끄고)"
     fresh(); ids=[]; random.seed(7)
@@ -134,10 +146,10 @@ def job():
 
 def finish():
     "끄고 지우기"
-    fresh(); setrow('PC에서 보기'); time.sleep(3); tap('PC 연결 끄고 서버에서 모두 지우기',scroll=5); shot('l19_wipe'); tap('모두 지우기'); n=sql('select count(*) from item'); ok('서버에서 지워짐',until(lambda:_call(pc.t,'sync')[0]==401,30)); ok('폰의 메모는 그대로',int(sql('select count(*) from item'))==int(n)>0); [call(x.t,'wipe') for x in(globals().get('B'),W.get('C')) if x]
+    fresh(); setrow('PC에서 보기'); time.sleep(3); tap('PC 연결 끄고 서버에서 모두 지우기',scroll=5); shot('l19_wipe'); tap('모두 지우기'); n=sql('select count(*) from item'); ok('서버에서 지워짐',until(lambda:_call(pc.t,'sync')[0]==401,30)); ok('폰의 메모는 그대로',int(sql('select count(*) from item'))==int(n)>0); [call(x.t,'wipe') for x in(globals().get('B'),W.get('C'),W.get('D')) if x]
 
 ONLY=[x for x in os.environ.get('ONLY','').split(',') if x]
-for f in(upg,setup,nokey,key,solo,pair,two,offline,photos,people,chaos,job,finish):
+for f in(upg,setup,nokey,key,solo,pair,two,offline,photos,people,late,nowarn,chaos,job,finish):
     if not ONLY or f.__name__ in ONLY: sect(f)
 cr=adb('logcat','-d','-b','crash'); ok('점검 내내 앱이 꺼진 적 없음',P not in cr,cr[:1500]); lg=sh('logcat -d -s eumme:W | tail -20'); print(lg)
 f=[r for r in R if not r[0]]; open('shots/result.txt','w').write('\n'.join(('PASS ' if a else 'FAIL ')+b+('' if a else ' | '+c.replace('\n',' ')) for a,b,c in R)+f'\n합계 {len(R)}개 중 통과 {len(R)-len(f)}\n'+(cr if P in cr else '')+lg)
