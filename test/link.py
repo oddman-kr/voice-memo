@@ -162,5 +162,5 @@ def finish():
 ONLY=[x for x in os.environ.get('ONLY','').split(',') if x]
 for f in(upg,setup,nokey,key,solo,pair,two,offline,photos,people,instant,late,nowarn,chaos,job,finish):
     if not ONLY or f.__name__ in ONLY: sect(f)
-cr=adb('logcat','-d','-b','crash'); ok('점검 내내 앱이 꺼진 적 없음',P not in cr,cr[:1500]); lg=sh('logcat -d -s eumme:W | tail -20'); print(lg)
+cr=adb('logcat','-d','-b','crash'); ok('점검 내내 앱이 꺼진 적 없음',P not in cr,cr[:1500]); lg=sh('logcat -d -s eumme:W | tail -20'); print(lg); open('shots/logcat.txt','w').write(sh(f'logcat -d | grep -iE "{P}|ActivityTaskManager|lowmemory|FATAL" | tail -1500')); R[0][0] or 0
 f=[r for r in R if not r[0]]; open('shots/result.txt','w').write('\n'.join(('PASS ' if a else 'FAIL ')+b+('' if a else ' | '+c.replace('\n',' ')) for a,b,c in R)+f'\n합계 {len(R)}개 중 통과 {len(R)-len(f)}\n'+(cr if P in cr else '')+lg)

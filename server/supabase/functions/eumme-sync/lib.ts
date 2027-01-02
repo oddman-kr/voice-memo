@@ -70,13 +70,15 @@ async function fcmToken() {
   return fcm = { at: Date.now() + 50 * 60_000, token: j.access_token, project: k.project_id };
 }
 
-/** 폰을 바로 깨워 받아가게 해요. 내용은 싣지 않아요. urgent가 아니면 1분에 한 번만 */
+/** 폰을 바로 깨워 받아가게 해요. 내용은 싣지 않아요. 급하지 않으면 8초 모았다가, 그 사이 이미 깨웠으면 넘어가요 */
 export function wake(acct: string, urgent: boolean) {
+  const from = new Date();
   const p = (async () => {
+    if (!urgent) await new Promise((ok) => setTimeout(ok, 8000));
     const f = await fcmToken();
     if (!f) return;
     const list = await sql`update eumme.dev set pushed=now() where acct=${acct} and kind='phone' and push is not null
-      and (${urgent} or pushed is null or pushed < now() - interval '1 minute') returning id, push`;
+      and (${urgent} or pushed is null or pushed < ${from}) returning id, push`;
     for (const d of list) {
       const r = await fetch(`https://fcm.googleapis.com/v1/projects/${f.project}/messages:send`, {
         method: "POST", headers: { Authorization: `Bearer ${f.token}`, "Content-Type": "application/json" },
