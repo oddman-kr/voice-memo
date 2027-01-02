@@ -151,7 +151,7 @@ public class AttActivity extends Activity {
 
     private void del() {
         Att a = all.get(at);
-        new AlertDialog.Builder(this).setMessage((a.video() ? "이 영상" : "이 사진") + "을 메모에서 지울까요?" + (Sync.on(this) ? "\nPC에서도 함께 지워져요." : ""))
+        new AlertDialog.Builder(this).setMessage((a.video() ? "이 영상" : "이 사진") + "을 메모에서 지울까요?" + (Sync.pc(this) ? "\nPC에서도 함께 지워져요." : ""))
                 .setNegativeButton("취소", null)
                 .setPositiveButton("지우기", (d, w) -> {
                     Db.get(this).deleteAtt(this, a);

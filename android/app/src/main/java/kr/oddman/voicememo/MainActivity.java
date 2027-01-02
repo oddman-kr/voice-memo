@@ -246,7 +246,7 @@ public class MainActivity extends Activity {
     }
 
     /** 기한 → {글자, 색} */
-    Object[] dueLabel(String due) {
+    static Object[] dueLabel(String due) {
         try {
             Date d = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(due.substring(0, 10));
             long days = daysFromToday(d.getTime());
@@ -596,6 +596,7 @@ public class MainActivity extends Activity {
             iv.setColorFilter(SUB);
             add.addView(iv, lp(dp(24), dp(24)));
             TextView t = tv("사진·영상", 12, SUB, 2);
+            t.setGravity(Gravity.CENTER);
             t.setPadding(0, dp(6), 0, 0);
             add.addView(t);
             add.setContentDescription("사진·영상 넣기");
@@ -2716,7 +2717,7 @@ public class MainActivity extends Activity {
         box.addView(link);
 
         box.addView(fieldLabel("함께 쓰기"));
-        LinearLayout pcr = settingRow("PC에서 보기", Sync.on(this) ? (Sync.error == null ? "켜져 있어요 · 연결 숫자 보기" : Sync.error) : "컴퓨터에서 메모를 보고 고쳐요");
+        LinearLayout pcr = settingRow("PC에서 보기", Sync.pc(this) ? (Sync.error == null ? "켜져 있어요 · 연결 숫자 보기" : Sync.error) : "컴퓨터에서 메모를 보고 고쳐요");
         pcr.addView(iconBox(R.drawable.ic_pc, INK, WHITE, 40, 22, -1));
         pcr.setOnClickListener(v -> { closeSettings.run(); together.pc(); });
         box.addView(pcr);

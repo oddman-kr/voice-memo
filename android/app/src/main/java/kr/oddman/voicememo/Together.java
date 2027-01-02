@@ -100,15 +100,20 @@ class Together {
     }
 
     /** 처음 켤 때: 무엇이 서버로 가는지 알려주고 동의를 받아요 */
-    private void need(String title, String why, Runnable then) {
-        if (Sync.on(m)) { then.run(); return; }
+    private void need(String title, String why, boolean pc, Runnable then) {
+        if (pc ? Sync.pc(m) : Sync.on(m)) { then.run(); return; }
         LinearLayout b = box(title, why);
         LinearLayout info = new LinearLayout(m);
         info.setOrientation(LinearLayout.VERTICAL);
         info.setBackground(m.round(MainActivity.BG, 16));
         info.setPadding(m.dp(16), m.dp(6), m.dp(16), m.dp(16));
-        info.addView(para("켜면 이 폰의 메모 글과 사진·영상이 음메 서버에 저장돼요."));
-        info.addView(para("녹음 파일은 올라가지 않아요. 50MB가 넘는 영상도 폰에만 있어요."));
+        if (pc) {
+            info.addView(para("켜면 이 폰의 메모 글과 사진·영상이 음메 서버에 저장돼요."));
+            info.addView(para("녹음 파일은 올라가지 않아요. 50MB가 넘는 영상도 폰에만 있어요."));
+        } else {
+            info.addView(para("켜면 내 이름과, 서로 주고받은 할 일·알람만 음메 서버에 저장돼요."));
+            info.addView(para("내 메모와 사진은 이 서버에 올라가지 않아요."));
+        }
         info.addView(para("언제든 끄면서 서버에 있는 것을 모두 지울 수 있어요."));
         b.addView(info, gap(-2, 18));
         TextView go = m.button("동의하고 켜기", true);
@@ -117,14 +122,14 @@ class Together {
         go.setOnClickListener(v -> {
             go.setEnabled(false);
             go.setText("켜는 중");
-            net(() -> { Sync.enable(m, ""); return null; }, r -> { d.dismiss(); then.run(); }, s -> { go.setEnabled(true); go.setText("동의하고 켜기"); toast(s); });
+            net(() -> { Sync.enable(m, "", pc); return null; }, r -> { d.dismiss(); then.run(); }, s -> { go.setEnabled(true); go.setText("동의하고 켜기"); toast(s); });
         });
     }
 
     // ---------- PC에서 보기 ----------
 
     void pc() {
-        need("PC에서 보기", "폰의 메모를 컴퓨터에서 보고, 고치고, 새로 적을 수 있어요. 회원가입은 필요 없어요.", this::pcSheet);
+        need("PC에서 보기", "폰의 메모를 컴퓨터에서 보고, 고치고, 새로 적을 수 있어요. 회원가입은 필요 없어요.", true, this::pcSheet);
     }
 
     private void pcSheet() {
@@ -174,6 +179,7 @@ class Together {
                     String c = r.getString("code");
                     code.setText(c.substring(0, 4) + " " + c.substring(4));
                     code.setContentDescription(c);
+                    left.setText("10분 동안 쓸 수 있는 숫자예요");
                     until[0] = System.currentTimeMillis() + 9 * 60_000L;
                 }, s -> { left.setText(s); until[0] = System.currentTimeMillis() + 60_000; });
             } else if (code.getText().charAt(0) != '·') left.setText(Math.max(1, (until[0] - now) / 60_000 + 1) + "분 동안 쓸 수 있는 숫자예요");
@@ -204,7 +210,7 @@ class Together {
     // ---------- 함께하는 사람 ----------
 
     void people() {
-        need("함께하는 사람", "배우자, 부모님, 자녀, 친구, 동료 누구와도 한 사람씩 연결해서 할 일과 알람을 보낼 수 있어요. 내 메모는 상대에게 보이지 않아요.", this::peopleSheet);
+        need("함께하는 사람", "배우자, 부모님, 자녀, 친구, 동료 누구와도 한 사람씩 연결해서 할 일과 알람을 보낼 수 있어요. 내 메모는 상대에게 보이지 않아요.", false, this::peopleSheet);
     }
 
     private void peopleSheet() {
@@ -340,7 +346,7 @@ class Together {
 
     /** 초대 링크를 열었거나 코드를 넣었을 때 */
     void accept(String code) {
-        need("초대를 받았어요", "연결하려면 먼저 음메 연동을 켜야 해요.", () ->
+        need("초대를 받았어요", "연결하면 서로 할 일과 알람을 보낼 수 있어요.", false, () ->
                 net(() -> Net.call(null, "invite_peek", new JSONObject().put("code", code)), r -> acceptSheet(code, r.optString("name")), this::toast));
     }
 

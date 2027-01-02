@@ -33,6 +33,16 @@ def jpg(w,h,c):
     from PIL import Image
     b=io.BytesIO(); Image.new('RGB',(w,h),c).save(b,'JPEG'); return b.getvalue()
 
+def upg():
+    "쓰던 버전 위에 덮어 깔기"
+    global setup
+    U.urlretrieve('https://github.com/oddman-kr/voice-memo/releases/download/app-v44/voicememo-v1.0.44.apk','old.apk'); adb('root'); time.sleep(3); adb('wait-for-device'); sh('settings put secure show_ime_with_hard_keyboard 0'); print(adb('install','-g','old.apk',t=180)); until(lambda:(app(),has('설정',3))[1],150)
+    write('T_before'); time.sleep(3); n=sql('select count(*) from memo'); v=sql('pragma user_version'); sql("insert into item(memo_id,category,text,created) values(1,'다이소','옛 항목',1)"); print(adb('install','-r','-g','mock.apk',t=180)); app(); ok('메모가 그대로, 저장소가 새 모양으로',n=='1' and sql('select count(*) from memo')=='1' and int(sql('pragma user_version'))>int(v) and sql("select text from item")=='옛 항목',(n,v,sql('pragma user_version'))); ok('옛 항목이 보여요',has('옛 항목',5)); sh(f'pm clear {P}')
+
+def solo():
+    "사람만 연결하면 메모는 안 올라감"
+    ok('사람 먼저 켜기',setrow('함께하는 사람')); shot('l0_people'); ok('무엇이 저장되는지',has('켜면 내 이름과*')); tap('동의하고 켜기',scroll=3); ok('켜짐',until(lambda:has('초대하기'),20)); time.sleep(6); t=re.search(r'name="token">([^<]+)',pref('sync'))[1]; r=call(t,'sync')[1]; ok('서버에 메모가 하나도 없음',r['recs']==[],r['recs'][:2]); back()
+
 def pair():
     "PC에서 보기"
     global pc
@@ -126,7 +136,7 @@ def finish():
     fresh(); setrow('PC에서 보기'); time.sleep(3); tap('PC 연결 끄고 서버에서 모두 지우기',scroll=5); shot('l19_wipe'); tap('모두 지우기'); n=sql('select count(*) from item'); ok('서버에서 지워짐',until(lambda:_call(pc.t,'sync')[0]==401,30)); ok('폰의 메모는 그대로',int(sql('select count(*) from item'))==int(n)>0); [call(x.t,'wipe') for x in(globals().get('B'),W.get('C')) if x]
 
 ONLY=[x for x in os.environ.get('ONLY','').split(',') if x]
-for f in(setup,nokey,key,pair,two,offline,photos,people,chaos,job,finish):
+for f in(upg,setup,nokey,key,solo,pair,two,offline,photos,people,chaos,job,finish):
     if not ONLY or f.__name__ in ONLY: sect(f)
 cr=adb('logcat','-d','-b','crash'); ok('점검 내내 앱이 꺼진 적 없음',P not in cr,cr[:1500]); lg=sh('logcat -d -s eumme:W | tail -20'); print(lg)
 f=[r for r in R if not r[0]]; open('shots/result.txt','w').write('\n'.join(('PASS ' if a else 'FAIL ')+b+('' if a else ' | '+c.replace('\n',' ')) for a,b,c in R)+f'\n합계 {len(R)}개 중 통과 {len(R)-len(f)}\n'+(cr if P in cr else '')+lg)

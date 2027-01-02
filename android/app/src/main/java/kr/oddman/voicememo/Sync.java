@@ -38,15 +38,19 @@ public class Sync {
     static SharedPreferences sp(Context c) { return c.getSharedPreferences("sync", Context.MODE_PRIVATE); }
     static String token(Context c) { return sp(c).getString("token", null); }
     static boolean on(Context c) { return token(c) != null; }
+    /** PC 연동까지 켰는지. 사람만 연결했으면 내 메모는 서버로 가지 않아요 */
+    static boolean pc(Context c) { return on(c) && sp(c).getBoolean("pc", false); }
     static String myName(Context c) { return sp(c).getString("name", ""); }
 
     /** 연동 켜기: 이 폰의 자리를 서버에 만들어요 */
-    static void enable(Context c, String name) throws Exception {
+    static void enable(Context c, String name, boolean pc) throws Exception {
         synchronized (LOCK) {
-            if (on(c)) return;
-            JSONObject r = Net.call(null, "open", new JSONObject().put("name", name == null ? "" : name).put("label", Build.MANUFACTURER + " " + Build.MODEL));
-            Db.get(c).clearSync();
-            sp(c).edit().clear().putString("token", r.getString("token")).putString("acct", r.getString("acct")).putString("name", r.optString("name")).commit();
+            if (!on(c)) {
+                JSONObject r = Net.call(null, "open", new JSONObject().put("name", name == null ? "" : name).put("label", Build.MANUFACTURER + " " + Build.MODEL));
+                Db.get(c).clearSync();
+                sp(c).edit().clear().putString("token", r.getString("token")).putString("acct", r.getString("acct")).putString("name", r.optString("name")).commit();
+            }
+            if (pc) sp(c).edit().putBoolean("pc", true).commit();
         }
         SyncJob.plan(c);
         now(c);
@@ -102,7 +106,7 @@ public class Sync {
                 error = e.getMessage();
                 if (e.status == 401) { // 다른 폰으로 옮겼거나 서버에서 지워진 경우
                     forget(c);
-                    Classifier.toast(c, "PC 연결이 끊겼어요. 설정에서 다시 켜 주세요");
+                    Classifier.toast(c, "서버 연결이 끊겼어요. 설정에서 다시 켜 주세요");
                 }
             } catch (Exception e) {
                 error = "맞추지 못했어요";
@@ -121,6 +125,7 @@ public class Sync {
 
     /** 지금 폰에 있는 것을 모두 펼친 뒤, 지난번과 다른 칸만 */
     private static List<JSONObject> diff(Context c) throws Exception {
+        if (!pc(c)) return new ArrayList<>();
         Db db = Db.get(c);
         Db.Links links = db.links();
         Map<Long, String> memos = new HashMap<>(), items = new HashMap<>(), alarms = new HashMap<>();
@@ -400,6 +405,7 @@ public class Sync {
     // ---------- 첨부 올리기 ----------
 
     private static boolean files(Context c) throws Exception {
+        if (!pc(c)) return false;
         boolean any = false;
         for (Att a : Db.get(c).allAtts()) {
             if (a.up != 0 || a.memoId == Att.DRAFT || !a.file(c).exists()) continue;
@@ -597,7 +603,7 @@ public class Sync {
     }
 
     static String what(Db.Post p) {
-        return ("alarm".equals(p.kind) ? "알람 " + Alarms.when(p.at) + (p.text.isEmpty() ? "" : " · " + p.text) : p.text + (p.due == null ? "" : " · " + p.due));
+        return ("alarm".equals(p.kind) ? "알람 " + Alarms.when(p.at) + (p.text.isEmpty() ? "" : " · " + p.text) : p.text + (p.due == null ? "" : " · " + MainActivity.dueLabel(p.due)[0]));
     }
 
     private static PendingIntent act(Context c, String action, String id) {
