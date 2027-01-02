@@ -4,7 +4,7 @@ import base64, random, time
 QUEUE=[]; LOG=[]; BULK={}; UNSEEN=[]; FAILED=set()
 KST=D.timezone(D.timedelta(hours=9))
 def now(): return D.datetime.now(KST)
-def answer(tok, prompt):
+def answer(tok, prompt, pics=0):
     n=now(); d=lambda k:(n+D.timedelta(days=k)).strftime('%Y-%m-%d')
     ids={m[2].strip():int(m[1]) for m in re.finditer(r'^(\d+) \| [^|]+ \| ([^|]+) \|',prompt,re.M)}
     r=dict(transcript='',title='',summary='',items=[],actions=[],alarms=[])
@@ -21,6 +21,8 @@ def answer(tok, prompt):
             if t=='휴지': r['actions'].append(dict(type='delete',item_id=i))
     elif tok=='T_newcat': I('Emart','우유')
     elif tok=='T_badcat': I('없는분류','이상한 것')
+    elif pics: I('송금','도시가스 요금',amount='32,410원',due=d(9))
+    elif tok=='T_send': r['sends']=[dict(to=1,kind='alarm',text='약 드세요',time=(n+D.timedelta(hours=3)).strftime('%Y-%m-%d %H:%M')),dict(to=1,kind='todo',text='우유 사 오기',time='')]
     elif tok=='T_empty': pass
     elif tok=='T_voice': I('할 일','음성으로 말한 일')
     elif tok=='T_retry': I('할 일','다시 시도 성공')
@@ -49,7 +51,7 @@ class H(http.server.BaseHTTPRequestHandler):
             if audio: row=BULK.get('id:'+base64.b64decode(parts[1]['inline_data']['data'])[:40].decode('latin1').split(':')[1]) if b'BULK:' in base64.b64decode(parts[1]['inline_data']['data'])[:8] else None
             else: row=BULK.get(parts[1]['text'].split('[메모 내용]\n',1)[1])
         model=s.path.split('/')[-1].split(':')[0]
-        LOG.append(dict(tok=tok,model=model,key=s.headers.get('x-goog-api-key'),audio=audio,cats=re.findall(r'^- (.+)$',prompt.split('공통 규칙')[0],re.M)))
+        LOG.append(dict(tok=tok,model=model,key=s.headers.get('x-goog-api-key'),audio=audio,pics=sum('inline_data' in q for q in parts[2:]),friends='연결된 사람' in prompt,cats=re.findall(r'^- (.+)$',prompt.split('공통 규칙')[0],re.M)))
         err=lambda c,m:s.out(c,{'error':{'message':m}})
         if row:
             time.sleep(random.uniform(.05,.4))
@@ -73,5 +75,5 @@ class H(http.server.BaseHTTPRequestHandler):
             if q=='garbage': return s.out(200,{'candidates':[{'content':{'parts':[{'text':'이건 JSON이 아님'}]}}]})
             if q=='empty': return s.out(200,{'candidates':[]})
         if tok=='T_model' and model=='gemini-flash-lite-latest': return err(404,'model not found')
-        s.out(200,{'candidates':[{'content':{'parts':[{'text':json.dumps(answer(tok,prompt),ensure_ascii=False)}]}}]})
+        s.out(200,{'candidates':[{'content':{'parts':[{'text':json.dumps(answer(tok,prompt,LOG[-1]['pics']),ensure_ascii=False)}]}}]})
 http.server.ThreadingHTTPServer(('0.0.0.0',8099),H).serve_forever()

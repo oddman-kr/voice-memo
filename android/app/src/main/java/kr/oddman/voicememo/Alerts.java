@@ -10,6 +10,7 @@ public class Alerts extends BroadcastReceiver {
     public void onReceive(Context c, Intent i) {
         String a = i.getAction();
         if (Places.ACT_NEAR.equals(a)) Places.onNear(c, i);
+        else if (Sync.ACT_SEND.equals(a) || Sync.ACT_DROP.equals(a)) Sync.answer(c, i.getStringExtra("id"), Sync.ACT_SEND.equals(a));
         else if (Brief.ACT_BRIEF.equals(a)) Brief.fire(c);
         else if (Alarms.ACT_RING.equals(a)) Alarms.ring(c, i.getLongExtra("id", 0));
         else if (Alarms.ACT_OFF.equals(a)) Alarms.off(c, i.getLongExtra("id", 0));
@@ -18,6 +19,7 @@ public class Alerts extends BroadcastReceiver {
             Alarms.rearmAll(c);
             Brief.schedule(c);
             Places.registerAll(c);
+            SyncJob.plan(c);
         }
     }
 }

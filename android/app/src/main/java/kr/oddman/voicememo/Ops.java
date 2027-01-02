@@ -24,7 +24,9 @@ public class Ops {
                 n.note = it.note;
                 n.eventId = it.eventId;
                 n.created = System.currentTimeMillis();
+                n.sender = it.sender;
                 db.setNextId(it.id, db.insertItem(n));
+                db.moveAtts(it.id, n.id);
                 db.setEventId(it.id, 0);
             }
         }
@@ -33,7 +35,8 @@ public class Ops {
             Db.Item now = db.item(it.id), n = now == null || now.nextId == 0 ? null : db.item(now.nextId);
             if (n != null && !n.done) {
                 if (n.eventId > 0) db.setEventId(it.id, n.eventId);
-                db.deleteItem(n.id);
+                db.moveAtts(n.id, it.id);
+                db.deleteItem(c, n.id);
             }
             db.setNextId(it.id, 0);
         }
@@ -43,7 +46,16 @@ public class Ops {
 
     public static void delete(Context c, Db.Item it) {
         Cal.deleteEvent(c, it.eventId);
-        Db.get(c).deleteItem(it.id);
+        Db.get(c).deleteItem(c, it.id);
+    }
+
+    /** 메모와 거기서 나온 것(항목·일정·알람·사진)을 모두 */
+    public static void deleteMemo(Context c, Db.Memo m) {
+        synchronized (Classifier.APPLY) {
+            for (Db.Item it : Db.get(c).itemsOfMemo(m.id)) Cal.deleteEvent(c, it.eventId);
+            Alarms.cancelForMemo(c, m.id);
+            Db.get(c).deleteMemo(c, m.id);
+        }
     }
 
     public static void update(Context c, Db.Item it, String due, String text) {

@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
     // 체크: 첫 번째 누름은 '완료할까요?' 표시, 두 번째에 완료 (실수 방지)
     private long pendingId = -1;
     private boolean pendingFresh = false;
-    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable pendingClear = () -> { pendingId = -1; refresh(); };
     private View snack;
     static final int HOME = 0, CAT = 1, HIST = 2;
@@ -78,6 +78,7 @@ public class MainActivity extends Activity {
     private String homeCat = null;
     private boolean homeRows = false;
     static final int INK = 0xFF1E1E24, PINK = 0xFFFFB3C1, SUB = 0xFF5F6470;
+    private final Together together = new Together(this);
     private ScrollView scroll;
     private MediaPlayer player;
     private long playingMemo = -1;
@@ -94,15 +95,15 @@ public class MainActivity extends Activity {
 
     private int sizeIdx() { return Math.max(0, Math.min(2, getSharedPreferences("ui", MODE_PRIVATE).getInt("size", 1))); }
 
-    private int dp(float v) { return Math.round(v * k * getResources().getDisplayMetrics().density); }
+    int dp(float v) { return Math.round(v * k * getResources().getDisplayMetrics().density); }
 
     /** 손가락으로 누르는 곳은 '작게'여도 44dp보다 작아지지 않게 */
-    private int touch(float v) { return Math.max(dp(v), Math.round(44 * getResources().getDisplayMetrics().density)); }
+    int touch(float v) { return Math.max(dp(v), Math.round(44 * getResources().getDisplayMetrics().density)); }
 
     private float fs(float sp) { return Math.max(Math.min(sp, 12), sp * k); }
 
     /** w: 0=보통 1=중간 2=약간굵게 3=굵게 */
-    private TextView tv(String s, float sp, int color, int w) {
+    TextView tv(String s, float sp, int color, int w) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(fs(sp));
@@ -113,7 +114,7 @@ public class MainActivity extends Activity {
         return t;
     }
 
-    private GradientDrawable round(int color, float r) {
+    GradientDrawable round(int color, float r) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
         g.setCornerRadius(dp(r));
@@ -127,7 +128,7 @@ public class MainActivity extends Activity {
         return g;
     }
 
-    private LinearLayout.LayoutParams lp(int w, int h) { return new LinearLayout.LayoutParams(w, h); }
+    LinearLayout.LayoutParams lp(int w, int h) { return new LinearLayout.LayoutParams(w, h); }
 
     private LinearLayout.LayoutParams weight() { return new LinearLayout.LayoutParams(0, -2, 1); }
 
@@ -277,6 +278,9 @@ public class MainActivity extends Activity {
             screen = b.getInt("screen", HOME);
             catName = b.getString("cat");
             homeCat = b.getString("homeCat");
+            pickMemo = b.getLong("pickMemo");
+            pickItem = b.getLong("pickItem");
+            camPath = b.getString("camPath");
         }
 
         Window w = getWindow();
@@ -391,12 +395,19 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
+        setIntent(i);
         handleIntent(i);
     }
 
     private void handleIntent(Intent i) {
         String cat = i == null ? null : i.getStringExtra("cat");
         if (cat != null) { screen = CAT; catName = cat; i.removeExtra("cat"); }
+        Uri u = i == null || !Intent.ACTION_VIEW.equals(i.getAction()) ? null : i.getData();
+        if (u != null && "eumme".equals(u.getScheme()) && "invite".equals(u.getHost()) && u.getLastPathSegment() != null) {
+            String code = u.getLastPathSegment();
+            i.setData(null);
+            frame.post(() -> { if (!isFinishing()) together.accept(code); });
+        }
         if (i != null && i.getBooleanExtra("write", false)) {
             i.removeExtra("write");
             frame.post(() -> { if (!isFinishing()) textMemoSheet(null); });
@@ -447,6 +458,9 @@ public class MainActivity extends Activity {
         out.putInt("screen", screen);
         out.putString("cat", catName);
         out.putString("homeCat", homeCat);
+        out.putLong("pickMemo", pickMemo);
+        out.putLong("pickItem", pickItem);
+        out.putString("camPath", camPath);
         out.putLong("writing", writing);
         out.putString("noteFirst", noteId == 0 ? null : noteFirst);
         out.putLong("note", noteId);
@@ -469,13 +483,174 @@ public class MainActivity extends Activity {
         Cal.fill(this, null);
         new Thread(() -> Alarms.rearmAll(getApplicationContext()), "rearm").start(); // 강제 종료 뒤에는 폰이 예약을 지워요
         // 알림이 꺼져 있어 알람 화면이 못 떴어도, 앱을 열면 끌 수 있게
+        SyncJob.plan(this);
+        ui.removeCallbacks(poll);
+        poll.run();
         if (AlarmService.ringing != 0) startActivity(Alarms.screen(this, AlarmService.ringing));
         refresh();
+    }
+
+    /** 앱을 보고 있는 동안에는 PC에서 고친 것이 금방 보이게 */
+    private final Runnable poll = new Runnable() {
+        @Override public void run() {
+            if (!Sync.on(MainActivity.this)) return;
+            Att.IO.execute(() -> Sync.now(MainActivity.this));
+            ui.postDelayed(this, 15_000);
+        }
+    };
+
+    // ---------- 사진·영상 붙이기 ----------
+
+    static final int REQ_PICK = 740, REQ_CAM = 741;
+    private long pickMemo = 0, pickItem = 0;
+    private String camPath;
+    /** 열려 있는 창의 사진 줄 다시 그리기 */
+    private Runnable attChanged;
+
+    private void attMenu(long memo, long item) {
+        sheetMenu("사진·영상 넣기", new String[]{"갤러리에서 고르기", "사진 찍기", "영상 찍기"}, new int[]{T1, T1, T1}, null, w -> {
+            pickMemo = memo;
+            pickItem = item;
+            try {
+                if (w == 0) {
+                    Intent i;
+                    if (Build.VERSION.SDK_INT >= 33) i = new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX, 20);
+                    else i = new Intent(Intent.ACTION_GET_CONTENT).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"}).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true).addCategory(Intent.CATEGORY_OPENABLE);
+                    startActivityForResult(i, REQ_PICK);
+                } else {
+                    java.io.File f = AttProvider.cam(this, w == 2);
+                    camPath = f.getPath();
+                    Uri u = AttProvider.uri(f);
+                    Intent i = new Intent(w == 1 ? android.provider.MediaStore.ACTION_IMAGE_CAPTURE : android.provider.MediaStore.ACTION_VIDEO_CAPTURE)
+                            .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, u).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    i.setClipData(ClipData.newRawUri("", u));
+                    startActivityForResult(i, REQ_CAM);
+                }
+            } catch (Exception e) {
+                Toast.makeText(this, w == 0 ? "갤러리를 열 수 없어요" : "카메라를 열 수 없어요", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void importAtts(List<Uri> l) {
+        if (l.isEmpty()) return;
+        long memo = pickMemo, item = pickItem;
+        Toast.makeText(this, l.size() > 1 ? l.size() + "개를 넣고 있어요" : "넣고 있어요", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            int bad = 0;
+            boolean big = false;
+            for (Uri u : l) {
+                try { Att.add(getApplicationContext(), u, memo, item); } catch (Att.TooBig e) { big = true; bad++; } catch (Exception e) { bad++; }
+                runOnUiThread(() -> { if (attChanged != null) attChanged.run(); });
+            }
+            for (Uri u : l) if (AttProvider.AUTH.equals(u.getAuthority())) new java.io.File(new java.io.File(getCacheDir(), "cam"), u.getLastPathSegment()).delete();
+            int n = bad;
+            boolean b = big;
+            runOnUiThread(() -> {
+                if (n > 0) Toast.makeText(this, b ? "500MB가 넘는 영상은 넣을 수 없어요" : n + "개는 열 수 없어서 못 넣었어요", Toast.LENGTH_LONG).show();
+                if (!isDestroyed()) refresh();
+            });
+        }, "att").start();
+    }
+
+    /** 사진 한 칸 */
+    private View attTile(Att a, List<Att> all, int size) {
+        FrameLayout f = new FrameLayout(this);
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        iv.setBackground(round(BG, 12));
+        iv.setClipToOutline(true);
+        a.show(iv);
+        f.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        if (a.video()) {
+            TextView t = tv("▶ " + Att.time(a.dur), 12, WHITE, 2);
+            t.setBackground(round(0xB0000000, 8));
+            t.setPadding(dp(7), dp(4), dp(7), dp(4));
+            FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+            tl.leftMargin = tl.bottomMargin = dp(4);
+            f.addView(t, tl);
+        }
+        f.setContentDescription(a.video() ? "영상" : "사진");
+        f.setOnClickListener(v -> AttActivity.open(this, all, a));
+        LinearLayout.LayoutParams l = lp(dp(size), dp(size));
+        l.rightMargin = dp(8);
+        f.setLayoutParams(l);
+        return f;
+    }
+
+    /** 붙인 사진들 + 넣기 버튼. memo·item 중 하나에 붙어요 */
+    private View attStrip(long memo, long item, java.util.function.Supplier<List<Att>> src) {
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        hs.addView(row);
+        attChanged = () -> {
+            row.removeAllViews();
+            List<Att> l = src.get();
+            LinearLayout add = new LinearLayout(this);
+            add.setOrientation(LinearLayout.VERTICAL);
+            add.setGravity(Gravity.CENTER);
+            add.setBackground(round(BG, 12));
+            ImageView iv = new ImageView(this);
+            iv.setImageResource(R.drawable.ic_photo);
+            iv.setColorFilter(SUB);
+            add.addView(iv, lp(dp(24), dp(24)));
+            TextView t = tv("사진·영상", 12, SUB, 2);
+            t.setPadding(0, dp(6), 0, 0);
+            add.addView(t);
+            add.setContentDescription("사진·영상 넣기");
+            add.setOnClickListener(v -> attMenu(memo, item));
+            LinearLayout.LayoutParams al = lp(dp(84), dp(84));
+            al.rightMargin = dp(8);
+            row.addView(add, al);
+            for (Att a : l) row.addView(attTile(a, l, 84));
+        };
+        attChanged.run();
+        return hs;
+    }
+
+    private Map<Long, List<Att>> itemAtts = new java.util.HashMap<>(), memoAtts = new java.util.HashMap<>();
+    private Map<Long, Integer> memoKids = new java.util.HashMap<>();
+
+    private void loadAtts() {
+        itemAtts = new java.util.HashMap<>();
+        memoAtts = new java.util.HashMap<>();
+        List<Att> all = Db.get(this).allAtts();
+        for (Att a : all) (a.itemId > 0 ? itemAtts : memoAtts).computeIfAbsent(a.itemId > 0 ? a.itemId : a.memoId, x -> new ArrayList<>()).add(a);
+        memoKids = memoAtts.isEmpty() ? new java.util.HashMap<>() : Db.get(this).itemCounts();
+    }
+
+    /** 목록 줄에 작게 보일 사진. 한 메모에서 여러 항목이 나왔으면 같은 사진이 줄마다 나오지 않게 빼요 */
+    private List<Att> rowAtts(Db.Item it) {
+        List<Att> l = new ArrayList<>(itemAtts.getOrDefault(it.id, new ArrayList<>()));
+        if (it.memoId > 0 && memoKids.getOrDefault(it.memoId, 0) == 1) l.addAll(memoAtts.getOrDefault(it.memoId, new ArrayList<>()));
+        return l;
+    }
+
+    private View attRow(List<Att> l, int max) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.BOTTOM);
+        r.setPadding(0, dp(9), 0, 0);
+        for (Att a : l.subList(0, Math.min(max, l.size()))) r.addView(attTile(a, l, 58));
+        if (l.size() > max) r.addView(tv("+" + (l.size() - max), 14, SUB, 2));
+        return r;
     }
 
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_PICK && res == RESULT_OK && data != null) {
+            List<Uri> l = new ArrayList<>();
+            if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) l.add(data.getClipData().getItemAt(i).getUri());
+            else if (data.getData() != null) l.add(data.getData());
+            importAtts(l);
+        }
+        if (req == REQ_CAM && camPath != null) {
+            java.io.File f = new java.io.File(camPath);
+            camPath = null;
+            if (res == RESULT_OK && f.length() > 0) { List<Uri> l = new ArrayList<>(); l.add(AttProvider.uri(f)); importAtts(l); }
+            else f.delete();
+        }
         if (req == REQ_ALARM_SOUND && res == RESULT_OK && data != null && soundPicked != null) {
             android.net.Uri u = data.getParcelableExtra(android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
             soundPicked.accept(u);
@@ -486,13 +661,17 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         UiBus.listener = null;
+        ui.removeCallbacks(poll);
+        Sync.touch(this);
         stopPlayer();
         stopPreview();
         if (noteSave != null) noteSave.run();
         if (draftSave != null) draftSave.run();
     }
 
-    private void refresh() {
+    void refresh() {
+        loadAtts();
+        Sync.touch(this);
         paintNav(navHome, screen != HIST);
         paintNav(navHist, screen == HIST);
         list.removeAllViews();
@@ -627,6 +806,7 @@ public class MainActivity extends Activity {
 
         if (Prefs.key(this).isEmpty()) list.addView(keyBanner());
         addRunningNotice();
+        together.askCards(list);
         addAlarmCards();
         addAccessCards();
 
@@ -1590,6 +1770,7 @@ public class MainActivity extends Activity {
             String rec = src == null ? null : when(src.created);
             if (rec != null) metaText = metaText == null ? rec : metaText + " · " + rec;
         }
+        if (it.sender != null) metaText = (metaText == null ? "" : metaText + " · ") + it.sender + "님이 보냄";
         if (metaText != null || it.eventId > 0) {
             LinearLayout mr = new LinearLayout(this);
             mr.setGravity(Gravity.CENTER_VERTICAL);
@@ -1622,6 +1803,8 @@ public class MainActivity extends Activity {
                 col.addView(ar);
             }
         }
+        List<Att> pa = rowAtts(it);
+        if (!pa.isEmpty()) col.addView(attRow(pa, 4));
         r.addView(col, weight());
 
         if (money) {
@@ -1875,6 +2058,7 @@ public class MainActivity extends Activity {
         int headColor = T1;
         if (m.meeting() && m.title != null) head = m.title;
         else if (m.transcript != null && !m.transcript.isEmpty()) head = m.transcript.length() > 300 ? m.transcript.substring(0, 300) : m.transcript;
+        else if (m.typed() && memoAtts.containsKey(m.id)) head = "사진 메모";
         else if ("done".equals(m.status) && count > 0) head = itemsSummary(Db.get(this).itemsOfMemo(m.id));
         else if ("done".equals(m.status)) { head = "정리할 내용이 없었어요"; headColor = T2; }
         else if (m.meeting() && !error && !running) { head = "회의 녹음"; headColor = T2; }
@@ -1899,6 +2083,7 @@ public class MainActivity extends Activity {
         TextView mt = tv((m.meeting() ? "회의 · " : "") + clock(m.created) + " · " + (m.typed() ? "글 메모" : dur(m.duration)) + " · " + tail, 13, error ? RED : T3, 0);
         mt.setPadding(0, dp(6), 0, 0);
         col.addView(mt);
+        if (memoAtts.containsKey(m.id)) col.addView(attRow(memoAtts.get(m.id), 4));
         r.addView(col, weight());
 
         boolean waitingRow = !running && "waiting".equals(m.status);
@@ -1973,14 +2158,19 @@ public class MainActivity extends Activity {
         el.topMargin = dp(16);
         el.bottomMargin = dp(16);
         box.addView(e, el);
+        long own = edit == null ? Att.DRAFT : edit.id;
+        LinearLayout.LayoutParams al = lp(-1, -2);
+        al.bottomMargin = dp(16);
+        box.addView(attStrip(own, 0, () -> Db.get(this).atts("memo_id", own)), al);
         final Dialog[] ref = new Dialog[1];
         TextView save = button(edit == null ? "저장하고 정리하기" : "고치고 다시 정리하기", true);
         save.setOnClickListener(v -> {
             String txt = e.getText().toString().trim();
-            if (txt.isEmpty()) { Toast.makeText(this, "내용을 적어 주세요", Toast.LENGTH_SHORT).show(); return; }
+            if (txt.isEmpty() && Db.get(this).atts("memo_id", own).isEmpty()) { Toast.makeText(this, "내용을 적거나 사진을 넣어 주세요", Toast.LENGTH_SHORT).show(); return; }
             long id;
             if (edit == null) {
                 id = Db.get(this).addTextMemo(txt, System.currentTimeMillis());
+                Db.get(this).adoptDraft(id);
             } else {
                 id = edit.id;
                 Db.get(this).setTranscript(id, txt);
@@ -2004,7 +2194,7 @@ public class MainActivity extends Activity {
         };
         draftSave = keep;
         Dialog me = ref[0];
-        me.setOnDismissListener(x -> { if (draftSave == keep) { keep.run(); draftSave = null; } writing = -1; });
+        me.setOnDismissListener(x -> { if (draftSave == keep) { keep.run(); draftSave = null; } writing = -1; attChanged = null; });
     }
 
     /** 글 메모를 쓰는 중: 0이면 새 메모, 양수면 고치는 메모, -1이면 안 쓰는 중 */
@@ -2082,6 +2272,10 @@ public class MainActivity extends Activity {
             box.addView(tr, tl);
         }
 
+        LinearLayout.LayoutParams pl = lp(-1, -2);
+        pl.topMargin = dp(16);
+        box.addView(attStrip(m.id, 0, () -> Db.get(this).atts("memo_id", m.id)), pl);
+
         List<Db.Item> items = Db.get(this).itemsOfMemo(m.id);
         if (!items.isEmpty()) {
             TextView s = tv(m.meeting() ? "회의에서 나온 할 일" : "정리한 것", 14, T3, 2);
@@ -2121,11 +2315,9 @@ public class MainActivity extends Activity {
         del.setPadding(0, dp(18), 0, dp(4));
         del.setOnClickListener(v -> {
             ref[0].dismiss();
-            confirm(m.typed() ? "이 메모를 지울까요?" : "이 녹음을 지울까요?", (m.typed() ? "메모" : "녹음") + "와 여기서 나온 항목, 캘린더 일정이 모두 지워져요.", "삭제", () -> {
+            confirm(m.typed() ? "이 메모를 지울까요?" : "이 녹음을 지울까요?", (m.typed() ? "메모" : "녹음") + "와 여기서 나온 항목, 사진, 캘린더 일정이 모두 지워져요.", "삭제", () -> {
                 if (playingMemo == m.id) stopPlayer();
-                for (Db.Item it : Db.get(this).itemsOfMemo(m.id)) Cal.deleteEvent(this, it.eventId);
-                Alarms.cancelForMemo(this, m.id);
-                Db.get(this).deleteMemo(m.id);
+                Ops.deleteMemo(this, m);
                 refresh();
             });
         });
@@ -2178,6 +2370,10 @@ public class MainActivity extends Activity {
             for (int i = 0; i < arr.length; i++) { icons[i] = catIcon(arr[i]); cols[i] = catColors(arr[i])[0]; }
             sheetMenu("어디로 옮길까요?", arr, cols, icons, w -> { Db.get(this).moveItem(it.id, arr[w]); refresh(); });
         });
+        if (!it.done) {
+            labels.add("다른 사람에게 보내기"); colors.add(T1);
+            acts.add(() -> together.sendItem(it));
+        }
         labels.add("열어서 적기"); colors.add(T1);
         acts.add(() -> noteScreen(it.id));
         labels.add("삭제"); colors.add(RED);
@@ -2193,7 +2389,7 @@ public class MainActivity extends Activity {
 
     // ---------- 바텀 시트 ----------
 
-    private Dialog sheet(View content) {
+    Dialog sheet(View content) {
         Dialog d = new Dialog(this);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout wrap = new LinearLayout(this);
@@ -2224,7 +2420,7 @@ public class MainActivity extends Activity {
         return d;
     }
 
-    private void sheetMenu(String title, String[] labels, int[] colors, int[] icons, IntConsumer onPick) {
+    void sheetMenu(String title, String[] labels, int[] colors, int[] icons, IntConsumer onPick) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         TextView h = tv(title, 14, T3, 2);
@@ -2254,7 +2450,7 @@ public class MainActivity extends Activity {
         ref[0] = sheet(sv);
     }
 
-    private void confirm(String title, String body, String yes, Runnable onYes) {
+    void confirm(String title, String body, String yes, Runnable onYes) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(tv(title, 20, T1, 3));
@@ -2277,14 +2473,14 @@ public class MainActivity extends Activity {
         ref[0] = sheet(box);
     }
 
-    private TextView button(String s, boolean primary) {
+    TextView button(String s, boolean primary) {
         TextView t = tv(s, 16, primary ? Color.WHITE : T2, 2);
         t.setGravity(Gravity.CENTER);
         t.setBackground(round(primary ? T1 : BG, 16));
         return t;
     }
 
-    private EditText input(String value, String hint) {
+    EditText input(String value, String hint) {
         EditText e = new EditText(this);
         e.setText(value);
         e.setHint(hint);
@@ -2297,7 +2493,7 @@ public class MainActivity extends Activity {
         return e;
     }
 
-    private TextView fieldLabel(String s) {
+    TextView fieldLabel(String s) {
         TextView t = tv(s, 14, T3, 2);
         t.setPadding(dp(2), dp(22), 0, dp(10));
         return t;
@@ -2400,8 +2596,11 @@ public class MainActivity extends Activity {
         body.setTypeface(fR);
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, 0, 1);
         bl.topMargin = dp(16);
-        body.setMinHeight(dp(240));
+        body.setMinHeight(dp(200));
         box.addView(body, bl);
+        LinearLayout.LayoutParams pl = lp(-1, -2);
+        pl.topMargin = dp(16);
+        box.addView(attStrip(0, id, () -> { Db.Item n = Db.get(this).item(id); return n == null ? new ArrayList<>() : Db.get(this).attsOf(n); }), pl);
 
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true); // 빈 곳을 눌러도 바로 적을 수 있게
@@ -2474,6 +2673,7 @@ public class MainActivity extends Activity {
             noteId = 0;
             noteFirst = null;
             noteClose = null;
+            attChanged = null;
             Db.Item now = Db.get(this).item(id);
             if (now != null && !now.text.equals(first)) Ops.update(this, now, null, now.text); // 캘린더 일정 이름도 같이
             refresh();
@@ -2488,6 +2688,8 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(tv("설정", 24, T1, 3));
+        final Dialog[] ref = new Dialog[1];
+        Runnable closeSettings = () -> ref[0].dismiss();
 
         box.addView(fieldLabel("화면 크기 (글씨와 버튼이 같이 바뀌어요)"));
         box.addView(pickRow(SIZE_NAMES, new int[]{0, 1, 2}, sizeIdx(), n -> {
@@ -2513,6 +2715,17 @@ public class MainActivity extends Activity {
         link.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/app/apikey"))));
         box.addView(link);
 
+        box.addView(fieldLabel("함께 쓰기"));
+        LinearLayout pcr = settingRow("PC에서 보기", Sync.on(this) ? (Sync.error == null ? "켜져 있어요 · 연결 숫자 보기" : Sync.error) : "컴퓨터에서 메모를 보고 고쳐요");
+        pcr.addView(iconBox(R.drawable.ic_pc, INK, WHITE, 40, 22, -1));
+        pcr.setOnClickListener(v -> { closeSettings.run(); together.pc(); });
+        box.addView(pcr);
+        int fn = Sync.friends(this).size();
+        LinearLayout ppr = settingRow("함께하는 사람", fn > 0 ? fn + "명과 연결됨" : "가까운 사람에게 할 일과 알람을 보내요");
+        ppr.addView(iconBox(R.drawable.ic_person, INK, WHITE, 40, 22, -1));
+        ppr.setOnClickListener(v -> { closeSettings.run(); together.people(); });
+        box.addView(ppr);
+
         box.addView(fieldLabel("캘린더"));
         LinearLayout calRow = new LinearLayout(this);
         calRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -2530,7 +2743,6 @@ public class MainActivity extends Activity {
         sw.setChecked(Cal.active(this));
         calRow.addView(sw);
         box.addView(calRow);
-        final Dialog[] ref = new Dialog[1];
         sw.setOnCheckedChangeListener((b, on) -> {
             if (on && !Cal.hasPerm(this)) {
                 ref[0].dismiss();
@@ -2923,7 +3135,7 @@ public class MainActivity extends Activity {
             ref[0].getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
 
-    private LinearLayout settingRow(String title, String sub) {
+    LinearLayout settingRow(String title, String sub) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(round(BG, 14));

@@ -20,14 +20,23 @@ public class Db extends SQLiteOpenHelper {
         return inst;
     }
 
-    private Db(Context c) { super(c, "memo.db", null, 5); }
+    private Db(Context c) { super(c, "memo.db", null, 6); }
 
     @Override
     public void onCreate(SQLiteDatabase d) {
         d.execSQL("CREATE TABLE memo(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT, created INTEGER, duration INTEGER, transcript TEXT, status TEXT, error TEXT, kind TEXT DEFAULT 'memo', title TEXT, summary TEXT, actions TEXT)");
-        d.execSQL("CREATE TABLE item(id INTEGER PRIMARY KEY AUTOINCREMENT, memo_id INTEGER, category TEXT, text TEXT, due TEXT, amount TEXT, person TEXT, done INTEGER DEFAULT 0, created INTEGER, event_id INTEGER DEFAULT 0, repeat TEXT, place TEXT, note TEXT, orig TEXT, edited INTEGER DEFAULT 0, next_id INTEGER DEFAULT 0, day INTEGER DEFAULT 0)");
+        d.execSQL("CREATE TABLE item(id INTEGER PRIMARY KEY AUTOINCREMENT, memo_id INTEGER, category TEXT, text TEXT, due TEXT, amount TEXT, person TEXT, done INTEGER DEFAULT 0, created INTEGER, event_id INTEGER DEFAULT 0, repeat TEXT, place TEXT, note TEXT, orig TEXT, edited INTEGER DEFAULT 0, next_id INTEGER DEFAULT 0, day INTEGER DEFAULT 0, sender TEXT)");
         indexes(d);
+        v6(d);
         d.execSQL("CREATE TABLE place(id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT, name TEXT, lat REAL, lng REAL)");
+    }
+
+    private static void v6(SQLiteDatabase d) {
+        d.execSQL("CREATE TABLE IF NOT EXISTS att(id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT UNIQUE, memo_id INTEGER DEFAULT 0, item_id INTEGER DEFAULT 0, name TEXT, mime TEXT, size INTEGER, w INTEGER, h INTEGER, dur INTEGER, created INTEGER, up INTEGER DEFAULT 0)");
+        d.execSQL("CREATE INDEX IF NOT EXISTS att_memo ON att(memo_id)");
+        d.execSQL("CREATE INDEX IF NOT EXISTS att_item ON att(item_id)");
+        d.execSQL("CREATE TABLE IF NOT EXISTS sync(uid TEXT PRIMARY KEY, type TEXT, lid INTEGER, snap TEXT)");
+        d.execSQL("CREATE TABLE IF NOT EXISTS post(id TEXT PRIMARY KEY, mine INTEGER, peer TEXT, nick TEXT, kind TEXT, text TEXT, at INTEGER, due TEXT, note TEXT, state TEXT, created INTEGER, lid INTEGER DEFAULT 0)");
     }
 
     private static void indexes(SQLiteDatabase d) {
@@ -47,6 +56,10 @@ public class Db extends SQLiteOpenHelper {
             d.execSQL("ALTER TABLE item ADD COLUMN next_id INTEGER DEFAULT 0");
             d.execSQL("ALTER TABLE item ADD COLUMN day INTEGER DEFAULT 0");
             indexes(d);
+        }
+        if (o < 6) {
+            d.execSQL("ALTER TABLE item ADD COLUMN sender TEXT");
+            v6(d);
         }
         if (o < 3) {
             d.execSQL("ALTER TABLE memo ADD COLUMN kind TEXT DEFAULT 'memo'");
@@ -71,6 +84,8 @@ public class Db extends SQLiteOpenHelper {
     public static class Item {
         public long id, memoId, created, eventId;
         public String category, text, due, amount, person, repeat, place, note;
+        /** 가까운 사람이 보낸 것이면 그 사람 */
+        public String sender;
         /** AI가 처음 붙인 이름. 이름을 고쳐도 다시 정리할 때 같은 항목인지 알아봐요 */
         public String orig;
         /** 사용자가 직접 또는 말로 바꾼 적 있음: 다시 정리해도 지켜요 */
@@ -170,11 +185,11 @@ public class Db extends SQLiteOpenHelper {
                 it.memoId = id;
                 it.created = now;
                 if (o == null) { it.id = d.insert("item", null, itemValues(it)); continue; }
-                if (o.touched()) items.set(i, it = o); // 바꾸거나 끝낸 항목은 그대로
+                if (o.touched() || o.sender != null || hasAtt(d, o.id)) items.set(i, it = o); // 바꾸거나 끝낸 항목은 그대로
                 else { it.id = o.id; it.eventId = o.eventId; it.created = o.created; }
                 keep(d, it);
             }
-            for (Item o : new ArrayList<>(old)) if (o.touched()) { keep(d, o); items.add(o); old.remove(o); }
+            for (Item o : new ArrayList<>(old)) if (o.touched() || hasAtt(d, o.id)) { keep(d, o); items.add(o); old.remove(o); }
             ContentValues m = new ContentValues();
             if (typed == null) m.put("transcript", transcript);
             m.put("title", title);
@@ -188,6 +203,10 @@ public class Db extends SQLiteOpenHelper {
         } finally {
             d.endTransaction();
         }
+    }
+
+    private static boolean hasAtt(SQLiteDatabase d, long item) {
+        try (Cursor c = d.rawQuery("SELECT 1 FROM att WHERE item_id=? LIMIT 1", a(item))) { return c.moveToFirst(); }
     }
 
     private static void keep(SQLiteDatabase d, Item it) {
@@ -213,6 +232,7 @@ public class Db extends SQLiteOpenHelper {
         v.put("repeat", it.repeat);
         v.put("place", it.place);
         v.put("note", it.note);
+        v.put("sender", it.sender);
         v.put("orig", it.orig == null ? it.text : it.orig);
         v.put("edited", it.edited ? 1 : 0);
         v.put("next_id", it.nextId);
@@ -257,6 +277,7 @@ public class Db extends SQLiteOpenHelper {
         i.repeat = str(c, "repeat");
         i.place = str(c, "place");
         i.note = str(c, "note");
+        i.sender = str(c, "sender");
         i.edited = lng(c, "edited") != 0;
         i.nextId = lng(c, "next_id");
         i.day = (int) lng(c, "day");
@@ -297,6 +318,8 @@ public class Db extends SQLiteOpenHelper {
 
     public List<Item> itemsOfMemo(long memoId) { return itemQuery("SELECT * FROM item WHERE memo_id=? ORDER BY id", a(memoId)); }
 
+
+    public List<Item> allItems() { return itemQuery("SELECT * FROM item", null); }
 
     public List<Item> allOpen() { return itemQuery("SELECT * FROM item WHERE done=0", null); }
 
@@ -410,14 +433,251 @@ public class Db extends SQLiteOpenHelper {
         upd(id, v);
     }
 
-    public void deleteItem(long id) { getWritableDatabase().delete("item", "id=?", a(id)); }
+    public void deleteItem(Context c, long id) {
+        for (Att x : atts("item_id", id)) deleteAtt(c, x);
+        getWritableDatabase().delete("item", "id=?", a(id));
+    }
 
-    public void deleteMemo(long id) {
+    /** 반복 항목이 다음 번으로 넘어가면 사진도 따라가요 */
+    public void moveAtts(long from, long to) {
+        ContentValues v = new ContentValues();
+        v.put("item_id", to);
+        getWritableDatabase().update("att", v, "item_id=?", a(from));
+    }
+
+    public void setField(long id, String col, String val) {
+        ContentValues v = new ContentValues();
+        v.put(col, val);
+        v.put("edited", 1);
+        upd(id, v);
+    }
+
+    public void deleteMemo(Context c, long id) {
+        for (Item i : itemsOfMemo(id)) for (Att x : atts("item_id", i.id)) deleteAtt(c, x);
+        for (Att x : atts("memo_id", id)) deleteAtt(c, x);
         Memo m = memo(id);
         if (m != null && m.path != null) new File(m.path).delete();
         getWritableDatabase().delete("item", "memo_id=?", a(id));
         getWritableDatabase().delete("memo", "id=?", a(id));
     }
+
+    // ---------- 사진·영상 ----------
+
+    public long insertAtt(Att a) {
+        ContentValues v = new ContentValues();
+        v.put("uid", a.uid);
+        v.put("memo_id", a.memoId);
+        v.put("item_id", a.itemId);
+        v.put("name", a.name);
+        v.put("mime", a.mime);
+        v.put("size", a.size);
+        v.put("w", a.w);
+        v.put("h", a.h);
+        v.put("dur", a.dur);
+        v.put("created", a.created);
+        v.put("up", a.up);
+        return a.id = getWritableDatabase().insert("att", null, v);
+    }
+
+    private List<Att> attQuery(String sql, String[] args) {
+        List<Att> out = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
+            while (c.moveToNext()) {
+                Att x = new Att();
+                x.id = lng(c, "id");
+                x.uid = str(c, "uid");
+                x.memoId = lng(c, "memo_id");
+                x.itemId = lng(c, "item_id");
+                x.name = str(c, "name") == null ? "" : str(c, "name");
+                x.mime = str(c, "mime") == null ? "image/jpeg" : str(c, "mime");
+                x.size = lng(c, "size");
+                x.w = (int) lng(c, "w");
+                x.h = (int) lng(c, "h");
+                x.dur = lng(c, "dur");
+                x.created = lng(c, "created");
+                x.up = (int) lng(c, "up");
+                out.add(x);
+            }
+        }
+        return out;
+    }
+
+    /** col: memo_id 또는 item_id */
+    public List<Att> atts(String col, long id) { return attQuery("SELECT * FROM att WHERE " + col + "=? ORDER BY id", a(id)); }
+    public List<Att> allAtts() { return attQuery("SELECT * FROM att ORDER BY id", null); }
+
+    public Att att(long id) {
+        List<Att> l = attQuery("SELECT * FROM att WHERE id=?", a(id));
+        return l.isEmpty() ? null : l.get(0);
+    }
+
+    /** 항목에 붙인 것 + 그 항목이 나온 메모에 붙인 것 */
+    public List<Att> attsOf(Item it) {
+        List<Att> l = atts("item_id", it.id);
+        if (it.memoId > 0) l.addAll(atts("memo_id", it.memoId));
+        return l;
+    }
+
+    public void deleteAtt(Context c, Att x) {
+        getWritableDatabase().delete("att", "id=?", a(x.id));
+        Att.deleteFiles(c, x);
+    }
+
+    public void setUp(long id, int up) {
+        ContentValues v = new ContentValues();
+        v.put("up", up);
+        getWritableDatabase().update("att", v, "id=?", a(id));
+    }
+
+    /** 쓰던 메모를 저장하면 미리 붙여 둔 것을 그 메모로 */
+    public void adoptDraft(long memo) {
+        ContentValues v = new ContentValues();
+        v.put("memo_id", memo);
+        getWritableDatabase().update("att", v, "memo_id=?", a(Att.DRAFT));
+    }
+
+    // ---------- 서버와 맞춘 기록 ----------
+
+    public static class Link {
+        public String uid, type, snap;
+        public long lid;
+    }
+
+    public static class Links extends HashMap<String, Link> {
+        final Map<String, String> rev = new HashMap<>();
+    }
+
+    public Links links() {
+        Links out = new Links();
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT * FROM sync", null)) {
+            while (c.moveToNext()) {
+                Link l = linkFrom(c);
+                out.put(l.uid, l);
+                out.rev.put(l.type + l.lid, l.uid);
+            }
+        }
+        return out;
+    }
+
+    private static Link linkFrom(Cursor c) {
+        Link l = new Link();
+        l.uid = str(c, "uid");
+        l.type = str(c, "type");
+        l.lid = lng(c, "lid");
+        l.snap = str(c, "snap");
+        return l;
+    }
+
+    public Link link(String uid) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT * FROM sync WHERE uid=?", new String[]{uid})) { return c.moveToFirst() ? linkFrom(c) : null; }
+    }
+
+    public void link(Links all, String uid, String type, long lid) {
+        ContentValues v = new ContentValues();
+        v.put("uid", uid);
+        v.put("type", type);
+        v.put("lid", lid);
+        getWritableDatabase().insertWithOnConflict("sync", null, v, SQLiteDatabase.CONFLICT_REPLACE);
+        if (all == null) return;
+        Link l = new Link();
+        l.uid = uid;
+        l.type = type;
+        l.lid = lid;
+        all.put(uid, l);
+        all.rev.put(type + lid, uid);
+    }
+
+    public void unlink(String uid) { getWritableDatabase().delete("sync", "uid=?", new String[]{uid}); }
+
+    public void snap(String uid, org.json.JSONObject d) {
+        ContentValues v = new ContentValues();
+        v.put("snap", d.toString());
+        getWritableDatabase().update("sync", v, "uid=?", new String[]{uid});
+    }
+
+    /** 올라간 칸을 '맞춘 모습'에 적어요 */
+    public void pushed(List<org.json.JSONObject> sent) throws Exception {
+        SQLiteDatabase d = getWritableDatabase();
+        d.beginTransaction();
+        try {
+            for (org.json.JSONObject p : sent) {
+                String id = p.getString("id");
+                if (p.optBoolean("del")) { unlink(id); continue; }
+                Link l = link(id);
+                if (l == null) continue;
+                org.json.JSONObject s = l.snap == null ? new org.json.JSONObject() : new org.json.JSONObject(l.snap), x = p.getJSONObject("patch");
+                for (java.util.Iterator<String> k = x.keys(); k.hasNext(); ) { String f = k.next(); s.put(f, x.get(f)); }
+                snap(id, s);
+            }
+            d.setTransactionSuccessful();
+        } finally {
+            d.endTransaction();
+        }
+    }
+
+    public void clearSync() {
+        SQLiteDatabase d = getWritableDatabase();
+        d.delete("sync", null, null);
+        d.delete("post", null, null);
+        d.execSQL("UPDATE att SET up=0 WHERE up=1");
+    }
+
+    // ---------- 가까운 사람과 주고받은 것 ----------
+
+    public static class Post {
+        public String id, peer, nick, kind, text, due, note, state;
+        public boolean mine;
+        public long at, created, lid;
+    }
+
+    public void savePost(Post p) {
+        ContentValues v = new ContentValues();
+        v.put("id", p.id);
+        v.put("mine", p.mine ? 1 : 0);
+        v.put("peer", p.peer);
+        v.put("nick", p.nick);
+        v.put("kind", p.kind);
+        v.put("text", p.text);
+        v.put("at", p.at);
+        v.put("due", p.due);
+        v.put("note", p.note);
+        v.put("state", p.state);
+        v.put("created", p.created);
+        v.put("lid", p.lid);
+        getWritableDatabase().insertWithOnConflict("post", null, v, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    private List<Post> postQuery(String sql, String[] args) {
+        List<Post> out = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(sql, args)) {
+            while (c.moveToNext()) {
+                Post p = new Post();
+                p.id = str(c, "id");
+                p.mine = lng(c, "mine") != 0;
+                p.peer = str(c, "peer");
+                p.nick = str(c, "nick");
+                p.kind = str(c, "kind");
+                p.text = str(c, "text") == null ? "" : str(c, "text");
+                p.at = lng(c, "at");
+                p.due = str(c, "due");
+                p.note = str(c, "note");
+                p.state = str(c, "state");
+                p.created = lng(c, "created");
+                p.lid = lng(c, "lid");
+                out.add(p);
+            }
+        }
+        return out;
+    }
+
+    public List<Post> posts(int n) { return postQuery("SELECT * FROM post ORDER BY created DESC LIMIT " + n, null); }
+
+    public Post post(String id) {
+        List<Post> l = postQuery("SELECT * FROM post WHERE id=?", new String[]{id});
+        return l.isEmpty() ? null : l.get(0);
+    }
+
+    public void deletePost(String id) { getWritableDatabase().delete("post", "id=?", new String[]{id}); }
 
     // ---------- 장소 ----------
 

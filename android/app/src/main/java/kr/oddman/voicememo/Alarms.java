@@ -96,6 +96,8 @@ public class Alarms {
         public boolean snoozed = false;
         /** 사용자가 상세 창에서 고쳤는지: 메모를 다시 정리해도 지켜요 */
         public boolean edited = false;
+        /** 가까운 사람이 맞춰 준 알람이면 그 사람 */
+        public String from = "";
     }
 
     static Alarm blank(long id) { Alarm a = new Alarm(); a.id = id; return a; }
@@ -123,6 +125,7 @@ public class Alarms {
                 x.round = o.optInt("round", 0);
                 x.snoozed = o.optBoolean("snoozed", false);
                 x.edited = o.optBoolean("edited", false);
+                x.from = o.optString("from", "");
                 out.add(x);
             }
         } catch (Exception ignored) { }
@@ -135,7 +138,7 @@ public class Alarms {
         try {
             for (Alarm x : l) a.put(new JSONObject().put("id", x.id).put("at", x.at).put("memo", x.memoId).put("label", x.label)
                     .put("sound", x.sound == null ? "" : x.sound).put("vol", x.vol).put("vib", x.vib).put("gap", x.gap)
-                    .put("times", x.times).put("days", x.days).put("hm", x.hm).put("round", x.round).put("snoozed", x.snoozed).put("edited", x.edited));
+                    .put("times", x.times).put("days", x.days).put("hm", x.hm).put("round", x.round).put("snoozed", x.snoozed).put("edited", x.edited).put("from", x.from));
         } catch (Exception ignored) { }
         sp(c).edit().putString("list", a.toString()).commit(); // 바로 꺼져도 남게
     }
@@ -274,6 +277,9 @@ public class Alarms {
         for (Alarm a : keep) if (!AlarmService.holds(a.id) && n++ < ARMED) arm(c, a);
         for (Alarm a : missed) missed(c, a.id, a.label, when(a.days == 0 ? a.at : now), "에 못 울렸어요");
     }
+
+    /** 시각이 지난 뒤에야 도착한 알람 */
+    static void late(Context c, String label, long at, String why) { missed(c, at, label, when(at), " · " + why); }
 
     private static void missed(Context c, long id, String label, String when, String tail) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);

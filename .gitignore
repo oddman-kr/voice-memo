@@ -4,3 +4,6 @@ android/app/build/
 android/local.properties
 *.log
 android/app/src/main/res/font/
+shots/
+__pycache__/
+*.sql.tmp

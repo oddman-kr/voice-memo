@@ -52,6 +52,7 @@ public class Classifier {
                 if (ok + bad > 0) toast(app, (ok > 0 ? "메모 " + ok + "개를 정리했어요" : "") + (ok > 0 && bad > 0 ? " · " : "") + (bad > 0 ? bad + "개는 정리하지 못했어요" : ""));
                 MemoWidget.updateAll(app);
                 UiBus.changed();
+                Sync.touch(app);
             }
         });
     }
@@ -78,7 +79,7 @@ public class Classifier {
         String typed = null;
         if (m.typed()) {
             typed = m.transcript == null ? "" : m.transcript.trim();
-            if (typed.isEmpty()) {
+            if (typed.isEmpty() && db.atts("memo_id", id).isEmpty()) {
                 db.setStatus(id, "error", "메모 내용이 비어 있어요");
                 return false;
             }
@@ -105,7 +106,15 @@ public class Classifier {
                 Collections.sort(open, (a, b) -> Long.compare(b.created, a.created));
                 if (open.size() > 300) open = new ArrayList<>(open.subList(0, 300));
             }
-            Gemini.Result r = Gemini.analyze(key, Prefs.model(app), f, typed, Prefs.catDefs(app), m.created, m.meeting(), open, Alarms.upcoming(app));
+            List<Sync.Friend> friends = Sync.on(app) ? Sync.friends(app) : new ArrayList<>();
+            Gemini.Result r = Gemini.analyze(key, Prefs.model(app), f, typed, Prefs.catDefs(app), m.created, m.meeting(), open, Alarms.upcoming(app), Att.forAi(app, id), friends);
+            // 사진만 있는 메모는 AI가 아무것도 못 찾아도 목록에서 볼 수 있게
+            if (typed != null && typed.isEmpty() && r.items.isEmpty() && r.alarms.isEmpty() && r.sends.isEmpty()) {
+                Db.Item pi = new Db.Item();
+                pi.category = Prefs.otherName(app);
+                pi.text = "사진 메모";
+                r.items.add(pi);
+            }
             if (typed != null) r.transcript = typed; // 쓴 글은 그대로 남겨요
 
             StringBuilder done = new StringBuilder();
@@ -141,6 +150,18 @@ public class Classifier {
                     if (x == null || x.memoId == id) continue;
                     line(done, "취소", "알람 " + Alarms.when(x.at) + (x.label.isEmpty() ? "" : " · " + x.label));
                     Alarms.cancel(app, aid);
+                }
+
+                if (first) for (String[] sd : r.sends) {
+                    int n = sd[0].matches("\\d{1,3}") ? Integer.parseInt(sd[0]) - 1 : -1;
+                    if (n < 0 || n >= friends.size()) { line(done, "보내기", "누구에게 보낼지 알아듣지 못했어요 · " + sd[2]); continue; }
+                    Sync.Friend to = friends.get(n);
+                    boolean al = "alarm".equals(sd[1]);
+                    long at = al ? Alarms.parse(sd[3]) : 0;
+                    if (al && at <= System.currentTimeMillis()) { line(done, "보내기", to.nick + "님에게 맞출 알람 시각을 알아듣지 못했어요 · " + sd[2]); continue; }
+                    boolean auto = Sync.auto(app, to.id);
+                    Db.Post ps = Sync.make(app, to, al ? "alarm" : "todo", sd[2], at, al || sd[3].isEmpty() ? null : sd[3], null, !auto);
+                    line(done, "보내기", to.nick + "님에게 " + Sync.what(ps) + (auto ? "" : " (확인을 기다려요)"));
                 }
 
                 List<String> kept = Alarms.clearForMemo(app, id); // 다시 정리할 때 겹치지 않게. 직접 고친 알람은 남겨요
