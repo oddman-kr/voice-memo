@@ -1,7 +1,5 @@
 """PC 연동·첨부·사람 연결 점검. 가상 폰은 실제 서버에 붙고, 이 스크립트가 PC와 상대 폰 노릇을 해요. 끝나면 서버에서 지워요."""
 import sys,random,io,uuid,base64,subprocess
-try: import PIL
-except ImportError: subprocess.run([sys.executable,'-m','pip','install','-q','--break-system-packages','pillow'])
 sys.path.insert(0,'test')
 exec(open('test/full.py').read().split('ONLY=[x for x')[0])
 from server_test import call as _call
@@ -29,10 +27,6 @@ class PC:
 def new(text,**k): return dict(memo=None,category='할 일',text=text,due=None,amount=None,person=None,done=False,created=int(time.time()*1000),repeat=None,place=None,note=None)|k
 def setrow(t):
     tap('설정',wait=3); return tap(t,scroll=8)
-def jpg(w,h,c):
-    from PIL import Image
-    b=io.BytesIO(); Image.new('RGB',(w,h),c).save(b,'JPEG'); return b.getvalue()
-
 def upg():
     "쓰던 버전 위에 덮어 깔기"
     global setup
@@ -75,9 +69,7 @@ def offline():
 
 def photos():
     "사진·영상"
-    open('p1.jpg','wb').write(jpg(3000,2000,(255,179,193)))
-    S.run('ffmpeg -y -v error -f lavfi -i testsrc=duration=2:size=320x240:rate=10 -pix_fmt yuv420p v1.mp4 || (sudo apt-get install -y -qq ffmpeg && ffmpeg -y -v error -f lavfi -i testsrc=duration=2:size=320x240:rate=10 -pix_fmt yuv420p v1.mp4)',shell=True)
-    sh('mkdir -p /sdcard/Pictures'); adb('push','p1.jpg','/sdcard/Pictures/p1.jpg'); adb('push','v1.mp4','/sdcard/Pictures/v1.mp4')
+    sh('mkdir -p /sdcard/Pictures'); adb('push','test/p1.jpg','/sdcard/Pictures/p1.jpg'); adb('push','test/v1.mp4','/sdcard/Pictures/v1.mp4')
     for f in('p1.jpg','v1.mp4'): sh(f'content call --uri content://media --method scan_file --arg /sdcard/Pictures/{f}')
     time.sleep(3); img=re.findall(r'_id=(\d+)',sh('content query --uri content://media/external/images/media --projection _id')); vid=re.findall(r'_id=(\d+)',sh('content query --uri content://media/external/video/media --projection _id')); print(img,vid)
     share=lambda t,x:sh(f'am start -W -n {P}/.ShareActivity -a android.intent.action.SEND -t {t} --grant-read-uri-permission {x}')
@@ -90,7 +82,7 @@ def photos():
     fresh(); tap('글로 적기',wait=3); time.sleep(1); hide(); tap('사진·영상 넣기'); shot('l8_menu'); tap('갤러리에서 고르기'); time.sleep(4); shot('l9_picker'); ns=nodes(); g=[x for x in ns if re.search(r'(?i)photo taken|photo|사진',x['d']) and x['y']>500 and x['b'][2]-x['b'][0]>150 and x['b'][2]-x['b'][0]<700]; print([x['d'] for x in g][:5]); g and tapn(g[0]); time.sleep(1); (tap('Add (1)') or tap('Add*') or tap('추가*') or tap('Done')); time.sleep(4); shot('l10_draft'); ok('쓰는 창에 붙음',sql('select count(*) from att where memo_id=-1')=='1',sql('select id,memo_id,mime from att'))
     back() if not has('저장하고 정리하기') else None; fresh(); tap('글로 적기',wait=3); ok('창을 닫았다 열어도 붙인 사진이 남음',has('사진',3)); hide(); tap('저장하고 정리하기',wait=2); done(); ok('사진만으로 저장',sql('select count(*) from att where memo_id=-1')=='0' and last()=='done',last('status||ifnull(error,\'\')'))
     # PC에서 붙인 사진
-    i=pc.item('도시가스 요금')[0][0]; f=u(); d=jpg(640,400,(49,130,246)); r=call(pc.t,'up',id=f,size=len(d))[1]
+    i=pc.item('도시가스 요금')[0][0]; f=u(); d=open('test/pc.jpg','rb').read(); r=call(pc.t,'up',id=f,size=len(d))[1]
     for k in('thumb','file'): U.urlopen(U.Request(r[k],d,{'Content-Type':'image/jpeg','x-upsert':'true'},method='PUT'))
     pc.put(f,'att',owner=i,name='PC.jpg',mime='image/jpeg',size=len(d),w=640,h=400,dur=0,created=int(time.time()*1000),up=True); ok('PC에서 붙인 사진이 폰에 내려옴',until(lambda:f+'.t.jpg' in sh(f'ls /data/data/{P}/files/att'),40),sh(f'ls /data/data/{P}/files/att'))
     fresh(); tap('도시가스 요금',scroll=8); time.sleep(2); shot('l11_note'); ok('열면 두 장이 보임',len([n for n in nodes() if n['d']=='사진'])>=2); back()
