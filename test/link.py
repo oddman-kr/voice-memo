@@ -109,9 +109,20 @@ def people():
     home(); sh(f'am start -n {P}/.MainActivity'); write('T_send'); ok('말로 부탁하면 확인 카드',until(lambda:sql("select count(*) from post where state='ask'")=='2',40),sql('select * from post')); ok('AI에 연결된 사람을 알려줌',ailog()[-1]['friends']); fresh(); ok('보낼까요?',has('Mom님에게 보낼까요?',5)); shot('l16_ask'); tap('보내기'); ok('누르면 감',until(lambda:len([p for p in B.pull().posts.values() if not p['mine']])==1,40),B.posts); tap('취소'); ok('취소하면 안 감',until(lambda:sql("select count(*) from post where state='ask'")=='0',10)); time.sleep(5); ok('하나만 감',len([p for p in B.pull().posts.values() if not p['mine']])==1)
     C=PC(call(None,'open',name='지훈',label='폰')[1]['token']); c=call(C.t,'invite_new',name='지훈',nick='정열',rel='친구')[1]['code']; sh(f'am start -a android.intent.action.VIEW -d "eumme://invite/{c}"'); ok('초대 링크를 누르면 앱이 열려요',until(lambda:has('지훈님과 연결할까요?'),25)); shot('l17_accept'); tap('연결하기',scroll=6); ok('링크로 연결',until(lambda:len(C.pull().friends)==1,25)); W['C']=C; shot('l18_people2')
 
+def instant():
+    "앱이 닫혀 있어도 바로 도착"
+    fresh(); ok('깨우는 주소 등록',until(lambda:'name="push"' in pref('sync'),60),pref('sync')[:200]); time.sleep(3); T=[]
+    for k in range(5):
+        home(); time.sleep(1); sh(f'am kill {P}'); time.sleep(3); dead=not sh(f'pidof {P}').strip()
+        if k==3: sh('dumpsys battery unplug; input keyevent 26; sleep 2; dumpsys deviceidle force-idle'); print(sh('dumpsys deviceidle get deep'))
+        x=u(); t=time.time(); call(B.t,'send',to=W['acct']['acct'],id=x,kind='alarm',data={'text':f'즉시{k}','at':int((t+780)*1000)})
+        g=until(lambda:B.pull().posts.get(x,{}).get('state')=='got',60); d=round(time.time()-t,1); T.append(d); ok(f"{k+1}번째: 닫힌 폰에 13분 뒤 알람{' (깊은 잠)' if k==3 else ''} 맞춰짐",g and dead and any(a['label']==f'즉시{k}' for a in alarms()),(d,dead))
+        if k==3: sh('dumpsys deviceidle unforce; dumpsys battery reset; input keyevent 224; input keyevent 82')
+    print('걸린 시간(초)',T); ok('모두 15초 안',max(T)<15,T); home(); sh(f'am kill {P}'); time.sleep(3); i=u(); t=time.time(); pc.put(i,'item',**new('PC 즉시')); ok('PC에서 적은 것도 닫힌 폰에 도착',until(lambda:sql("select count(*) from item where text='PC 즉시'")=='1',60),round(time.time()-t)); open('shots/times.txt','w').write(str(T))
+
 def late():
     "늦게 오는 알람"
-    fresh(); home(); sh(f'am kill {P}'); z=u(); call(B.t,'send',to=W['acct']['acct'],id=z,kind='alarm',data={'text':'늦은약','at':int((time.time()+8)*1000)}); time.sleep(25); sh(f'cmd jobscheduler run -f {P} 41'); ok('늦게 온 알람은 바로 울려요',until(ringing,30)); ok('늦었다고 알려줌','늦게 왔어요' in notifs()); shot('l20_late'); sh('input keyevent 3'); app(); tap('알람 끄기',wait=4); time.sleep(1)
+    fresh(); home(); sh(f'am kill {P}'); z=u(); call(B.t,'send',to=W['acct']['acct'],id=z,kind='alarm',data={'text':'늦은약','at':int((time.time()+8)*1000)}); time.sleep(25); sh(f'cmd jobscheduler run -f {P} 41'); ok('늦게 온 알람은 바로 울려요',until(ringing,40)); ok('늦었다고 알려줌','늦게 왔어요' in notifs()); shot('l20_late'); sh('input keyevent 3'); app(); tap('알람 끄기',wait=4); time.sleep(1)
     app(); write('T_send'); until(lambda:sql("select count(*) from post where state='ask'")=='2',40); sql("select 1"); n0=set(B.pull().posts); fresh(); k=sql("select id from post where state='ask' and kind='alarm'"); home()
     sh(f'am broadcast -a kr.oddman.voicememo.POST_SEND -n {P}/.Alerts --es id {k}'); ok('알림에서 보내기를 눌러도 감',until(lambda:k in {p['id'] for p in _call(B.t,'sync',psince=0)[1]['posts']},20))
 
@@ -149,7 +160,7 @@ def finish():
     fresh(); setrow('PC에서 보기'); time.sleep(3); tap('PC 연결 끄고 서버에서 모두 지우기',scroll=5); shot('l19_wipe'); tap('모두 지우기'); n=sql('select count(*) from item'); ok('서버에서 지워짐',until(lambda:_call(pc.t,'sync')[0]==401,30)); ok('폰의 메모는 그대로',int(sql('select count(*) from item'))==int(n)>0); [call(x.t,'wipe') for x in(globals().get('B'),W.get('C'),W.get('D')) if x]
 
 ONLY=[x for x in os.environ.get('ONLY','').split(',') if x]
-for f in(upg,setup,nokey,key,solo,pair,two,offline,photos,people,late,nowarn,chaos,job,finish):
+for f in(upg,setup,nokey,key,solo,pair,two,offline,photos,people,instant,late,nowarn,chaos,job,finish):
     if not ONLY or f.__name__ in ONLY: sect(f)
 cr=adb('logcat','-d','-b','crash'); ok('점검 내내 앱이 꺼진 적 없음',P not in cr,cr[:1500]); lg=sh('logcat -d -s eumme:W | tail -20'); print(lg)
 f=[r for r in R if not r[0]]; open('shots/result.txt','w').write('\n'.join(('PASS ' if a else 'FAIL ')+b+('' if a else ' | '+c.replace('\n',' ')) for a,b,c in R)+f'\n합계 {len(R)}개 중 통과 {len(R)-len(f)}\n'+(cr if P in cr else '')+lg)

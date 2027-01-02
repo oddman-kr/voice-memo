@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 닫힌 앱 깨우기(FCM)에 쓰는 앱 식별값. 앱 안에 공개로 들어가는 값이고, 비밀 키는 서버에만 있어요 -->
+<resources>
+    <string name="google_app_id" translatable="false">1:686979633417:android:82c783c1dde7f53383c3d8</string>
+    <string name="gcm_defaultSenderId" translatable="false">686979633417</string>
+    <string name="google_api_key" translatable="false">AIzaSyBAV61bJ_Fsu09o97W3UOsyae_8b2664UE</string>
+    <string name="project_id" translatable="false">eumme-ff93f</string>
+</resources>
